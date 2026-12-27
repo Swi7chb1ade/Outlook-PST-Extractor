@@ -1,72 +1,97 @@
-# 📧 PST Exporter
+# Outlook PST Extractor
 
-Export every email from a Microsoft Outlook `.pst` file into individual `.msg` files.
+[![Latest release](https://img.shields.io/github/v/release/Swi7chb1ade/Outlook-PST-Extractor?display_name=release)](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/latest)
+[![.NET 10 LTS](https://img.shields.io/badge/.NET-10_LTS-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/10.0)
+![Windows](https://img.shields.io/badge/platform-Windows-0078D4)
+[![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue)](LICENSE)
 
-This utility uses Outlook on Windows to open the PST, walk the folder tree, and save each mail item as a standalone message file.
+Export every email in an Outlook `.pst` file to individual `.msg` files, with the original folder structure intact.
 
-## ✨ Features
+```powershell
+.\PSTExporterApp.exe "C:\Mail\archive.pst" "C:\Exports\archive"
+```
 
-- Export emails from a `.pst` file to `.msg`
-- Preserve the original PST folder structure
-- Handle duplicate subject lines automatically
-- Skip non-mail Outlook items
-- Sanitize filenames for Windows compatibility
-- Work with password-protected PSTs through Outlook's normal prompt
+```text
+C:\Exports\archive
+└── Archive
+    ├── Inbox
+    │   ├── Quarterly Update.msg
+    │   ├── Quarterly Update (1).msg
+    │   └── Projects
+    │       └── Kick-off notes.msg
+    └── Sent Items
+        └── Re_ Budget.msg
+```
 
-### Duplicate subject handling
-
-If multiple emails in the same folder have the same subject, filenames are de-duplicated automatically:
-
-- `Quarterly Update.msg`
-- `Quarterly Update (1).msg`
-- `Quarterly Update (2).msg`
-
-## 🧰 Requirements
+## Requirements
 
 - Windows 11
-- Microsoft Outlook (Classic) installed locally
-- .NET 8 SDK or .NET 8 runtime
+- Classic Outlook for Windows, installed and set up. The new Outlook does not support the COM automation this app uses.
+- [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
-## 🚀 Build
+## Get started
+
+1. Download the zip from the [latest release](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/latest) and extract it.
+2. Open a terminal in the extracted folder.
+3. Run the app with the PST file and an output folder:
+
+   ```powershell
+   .\PSTExporterApp.exe <path-to-pst> <output-folder>
+   ```
+
+The output folder is created if it doesn't exist. Use `--help` to see usage.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Everything was exported |
+| `1` | The export could not start or was stopped by an error |
+| `2` | The export finished, but some items or folders failed; the errors are listed in the output |
+
+### Password-protected PSTs
+
+Outlook shows its own password prompt when it opens the file. If the export seems stuck, look for the prompt behind other windows. The app never sees the password and doesn't accept one on the command line.
+
+## What gets exported
+
+| In the PST | In the output |
+| --- | --- |
+| Folders and subfolders | Matching folders |
+| Emails | One Unicode `.msg` file each, named after the subject |
+| Emails with the same subject | Numbered: `Subject.msg`, `Subject (1).msg` |
+| Emails with no subject | `No Subject.msg` |
+| Calendar items, contacts, tasks and other non-mail items | Skipped and counted in the summary |
+
+Characters that Windows doesn't allow in file names become `_`, and long names are shortened. An item that can't be read is reported and skipped, and the export carries on.
+
+## Known limitations
+
+- **Very deep folders can produce long paths.** These emails are still exported, but some apps can't open files whose full path is longer than 259 characters. A short output folder such as `C:\Exports` helps.
+- **Running again makes a second copy.** Existing exports aren't overwritten; a new numbered folder is created beside them.
+- **Large PSTs take time.** Speed depends on Outlook.
+
+## Build from source
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
-dotnet build PSTExporterApp.csproj -c Release
+git clone https://github.com/Swi7chb1ade/Outlook-PST-Extractor.git
+cd Outlook-PST-Extractor
+dotnet run -- "C:\Mail\archive.pst" "C:\Exports\archive"
 ```
 
-## ▶️ Run
+## Publish a release
 
-### Using `dotnet run`
+1. Set `<Version>` in `PSTExporterApp.csproj`.
+2. Add a matching section to [CHANGELOG.md](CHANGELOG.md).
+3. Commit, then push a tag with the same version:
 
-```powershell
-dotnet run --project PSTExporterApp.csproj -- "C:\Mail\archive.pst" "C:\Exports\archive"
-```
+   ```powershell
+   git tag v1.1.0
+   git push origin v1.1.0
+   ```
 
-### Using the built executable
+GitHub Actions builds the app, zips it and publishes the release with those notes. It stops if the tag, project version and changelog don't match.
 
-```powershell
-.\bin\Release\net8.0-windows\PSTExporterApp.exe "C:\Mail\archive.pst" "C:\Exports\archive"
-```
+## License
 
-## 🔐 Password-protected PSTs
-
-If the PST is password protected, Outlook may display its normal password prompt when the file is opened.
-
-- Enter the correct password in the Outlook prompt
-- If you do not see the prompt immediately, check behind other windows
-- Once the PST opens successfully, export continues as normal
-
-The app does not accept a password as a command-line argument. Password entry is handled by Outlook itself.
-
-## 🗂️ Output behavior
-
-- A folder is created for each PST folder
-- Only mail items are exported to `.msg`
-- Non-mail items are skipped
-- Invalid Windows filename characters are replaced
-- Reserved Windows device names are adjusted automatically
-
-## 📝 Notes
-
-- Outlook must be installed and available on the machine running the exporter
-- The app starts Outlook through COM automation
-- Very large PSTs may take some time to process depending on Outlook performance
+Released into the public domain under the [Unlicense](LICENSE).

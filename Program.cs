@@ -7,6 +7,8 @@ internal static class Program
     private const string DefaultSubject = "No Subject";
     private const int OlObjectClassMail = 43;
     private const int OlSaveAsTypeMsgUnicode = 9;
+    private const int ExitFailed = 1;
+    private const int ExitPartial = 2;
 
     [STAThread]
     private static int Main(string[] args)
@@ -20,7 +22,7 @@ internal static class Program
         if (args.Length != 2)
         {
             PrintUsage();
-            return 1;
+            return ExitFailed;
         }
 
         var pstPath = Path.GetFullPath(args[0]);
@@ -29,15 +31,13 @@ internal static class Program
         if (!File.Exists(pstPath))
         {
             Console.Error.WriteLine($"PST file not found: {pstPath}");
-            return 1;
+            return ExitFailed;
         }
 
         Directory.CreateDirectory(outputPath);
 
         object? application = null;
         object? session = null;
-        object? store = null;
-        object? rootFolder = null;
 
         try
         {
@@ -50,14 +50,42 @@ internal static class Program
             session = application.GetType().InvokeMember("Session", System.Reflection.BindingFlags.GetProperty, null, application, null)
                 ?? throw new InvalidOperationException("Unable to access the Outlook MAPI session.");
 
+            return ExportStore(session, pstPath, outputPath);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.GetBaseException().Message);
+            return ExitFailed;
+        }
+        finally
+        {
+            ReleaseComObject(session);
+            ReleaseComObject(application);
+        }
+    }
+
+    private static int ExportStore(object session, string pstPath, string outputPath)
+    {
+        object? store = null;
+        object? rootFolder = null;
+        var addedStore = false;
+
+        try
+        {
             Console.WriteLine("Opening PST in Outlook...");
             Console.WriteLine("If the PST is password protected, Outlook may show a password prompt.");
             Console.WriteLine("If you do not see it, check behind other windows and complete it to continue.");
             Console.WriteLine();
 
-            session.GetType().InvokeMember("AddStore", System.Reflection.BindingFlags.InvokeMethod, null, session, [pstPath]);
-            store = FindStore(session, pstPath)
-                ?? throw new InvalidOperationException($"Unable to open PST store: {pstPath}");
+            // Only a PST that this app opened is removed from Outlook afterwards.
+            store = FindStore(session, pstPath);
+            if (store is null)
+            {
+                session.GetType().InvokeMember("AddStore", System.Reflection.BindingFlags.InvokeMethod, null, session, [pstPath]);
+                addedStore = true;
+                store = FindStore(session, pstPath)
+                    ?? throw new InvalidOperationException($"Unable to open PST store: {pstPath}");
+            }
 
             rootFolder = store.GetType().InvokeMember("GetRootFolder", System.Reflection.BindingFlags.InvokeMethod, null, store, null)
                 ?? throw new InvalidOperationException("Unable to read the root folder from the PST.");
@@ -71,16 +99,17 @@ internal static class Program
                 Console.WriteLine($"Skipped {exporter.SkippedItemCount} non-mail item(s).");
             }
 
+            if (exporter.FailedCount > 0)
+            {
+                Console.Error.WriteLine($"Failed to export {exporter.FailedCount} item(s) or folder(s). See the errors above.");
+                return ExitPartial;
+            }
+
             return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine(ex.Message);
-            return 1;
         }
         finally
         {
-            if (session is not null && rootFolder is not null)
+            if (addedStore && rootFolder is not null)
             {
                 try
                 {
@@ -93,8 +122,6 @@ internal static class Program
 
             ReleaseComObject(rootFolder);
             ReleaseComObject(store);
-            ReleaseComObject(session);
-            ReleaseComObject(application);
         }
     }
 
@@ -139,10 +166,9 @@ internal static class Program
                         return candidate;
                     }
                 }
-                catch
+                catch (Exception ex) when (!IsOutlookUnavailable(ex))
                 {
-                    ReleaseComObject(candidate);
-                    throw;
+                    // Some stores do not expose a file path, so they cannot be the PST.
                 }
 
                 ReleaseComObject(candidate);
@@ -156,6 +182,13 @@ internal static class Program
         return null;
     }
 
+    // Once Outlook has closed or crashed, every further call would fail too.
+    private static bool IsOutlookUnavailable(Exception ex) =>
+        ex.GetBaseException().HResult is
+            unchecked((int)0x800706BA) or // RPC server unavailable
+            unchecked((int)0x800706BE) or // RPC call failed
+            unchecked((int)0x80010108);   // Object disconnected from its clients
+
     private static void ReleaseComObject(object? value)
     {
         if (value is not null && Marshal.IsComObject(value))
@@ -166,17 +199,36 @@ internal static class Program
 
     private sealed class MailExporter
     {
+        private const int MaxNameLength = 120;
+        private const int MinNameLength = 20;
+        private const int MaxOutlookPathLength = 259;
+
         public int ExportedCount { get; private set; }
 
         public int SkippedItemCount { get; private set; }
+
+        public int FailedCount { get; private set; }
 
         public void ExportFolder(object folder, string parentOutputPath)
         {
             var folderName = folder.GetType().InvokeMember("Name", System.Reflection.BindingFlags.GetProperty, null, folder, null) as string;
             var currentOutputPath = CreateFolderPath(parentOutputPath, folderName ?? "Root");
 
-            ExportItems(folder, currentOutputPath);
-            ExportSubfolders(folder, currentOutputPath);
+            TryExport(() => ExportItems(folder, currentOutputPath), $"items in {currentOutputPath}");
+            TryExport(() => ExportSubfolders(folder, currentOutputPath), $"subfolders of {currentOutputPath}");
+        }
+
+        private void TryExport(Action export, string description)
+        {
+            try
+            {
+                export();
+            }
+            catch (Exception ex) when (!IsOutlookUnavailable(ex))
+            {
+                FailedCount++;
+                Console.Error.WriteLine($"Failed to export {description}: {ex.GetBaseException().Message}");
+            }
         }
 
         private void ExportItems(object folder, string outputPath)
@@ -190,30 +242,36 @@ internal static class Program
 
                 for (var i = 1; i <= count; i++)
                 {
-                    object? item = null;
-                    try
-                    {
-                        item = items.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, items, [i]);
-                        var objectClass = Convert.ToInt32(item?.GetType().InvokeMember("Class", System.Reflection.BindingFlags.GetProperty, null, item, null));
-
-                        if (objectClass == OlObjectClassMail)
-                        {
-                            ExportMailItem(item!, outputPath);
-                        }
-                        else
-                        {
-                            SkippedItemCount++;
-                        }
-                    }
-                    finally
-                    {
-                        ReleaseComObject(item);
-                    }
+                    var index = i;
+                    TryExport(() => ExportItem(items, index, outputPath), $"item {index} in {outputPath}");
                 }
             }
             finally
             {
                 ReleaseComObject(items);
+            }
+        }
+
+        private void ExportItem(object items, int index, string outputPath)
+        {
+            object? item = null;
+            try
+            {
+                item = items.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, items, [index]);
+                var objectClass = Convert.ToInt32(item?.GetType().InvokeMember("Class", System.Reflection.BindingFlags.GetProperty, null, item, null));
+
+                if (objectClass == OlObjectClassMail)
+                {
+                    ExportMailItem(item!, outputPath);
+                }
+                else
+                {
+                    SkippedItemCount++;
+                }
+            }
+            finally
+            {
+                ReleaseComObject(item);
             }
         }
 
@@ -228,24 +286,30 @@ internal static class Program
 
                 for (var i = 1; i <= count; i++)
                 {
-                    object? childFolder = null;
-                    try
-                    {
-                        childFolder = folders.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, folders, [i]);
-                        if (childFolder is not null)
-                        {
-                            ExportFolder(childFolder, outputPath);
-                        }
-                    }
-                    finally
-                    {
-                        ReleaseComObject(childFolder);
-                    }
+                    var index = i;
+                    TryExport(() => ExportSubfolder(folders, index, outputPath), $"subfolder {index} of {outputPath}");
                 }
             }
             finally
             {
                 ReleaseComObject(folders);
+            }
+        }
+
+        private void ExportSubfolder(object folders, int index, string outputPath)
+        {
+            object? childFolder = null;
+            try
+            {
+                childFolder = folders.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, folders, [index]);
+                if (childFolder is not null)
+                {
+                    ExportFolder(childFolder, outputPath);
+                }
+            }
+            finally
+            {
+                ReleaseComObject(childFolder);
             }
         }
 
@@ -255,8 +319,38 @@ internal static class Program
             var baseFileName = SanitizeName(string.IsNullOrWhiteSpace(subject) ? DefaultSubject : subject);
             var filePath = GetUniquePath(outputPath, baseFileName, ".msg");
 
-            mailItem.GetType().InvokeMember("SaveAs", System.Reflection.BindingFlags.InvokeMethod, null, mailItem, [filePath, OlSaveAsTypeMsgUnicode]);
+            // Outlook cannot save to long paths, but .NET can move a file to one.
+            var savePath = filePath.Length <= MaxOutlookPathLength
+                ? filePath
+                : Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.msg");
+
+            try
+            {
+                mailItem.GetType().InvokeMember("SaveAs", System.Reflection.BindingFlags.InvokeMethod, null, mailItem, [savePath, OlSaveAsTypeMsgUnicode]);
+                if (savePath != filePath)
+                {
+                    File.Move(savePath, filePath);
+                }
+            }
+            catch
+            {
+                DeletePartialFile(savePath);
+                throw;
+            }
+
             ExportedCount++;
+        }
+
+        private static void DeletePartialFile(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"Could not delete incomplete file {path}: {ex.Message}");
+            }
         }
 
         private static string CreateFolderPath(string parentOutputPath, string folderName)
@@ -287,20 +381,31 @@ internal static class Program
 
         private static string GetUniquePath(string directoryPath, string baseName, string extension)
         {
-            var candidate = Path.Combine(directoryPath, $"{baseName}{extension}");
-            if (!File.Exists(candidate))
+            for (var index = 0; ; index++)
             {
-                return candidate;
-            }
+                var suffix = index == 0 ? extension : $" ({index}){extension}";
 
-            for (var index = 1; ; index++)
-            {
-                candidate = Path.Combine(directoryPath, $"{baseName} ({index}){extension}");
+                // Shorten the name where that keeps the full path within Outlook's limit.
+                var availableLength = MaxOutlookPathLength - directoryPath.Length - 1 - suffix.Length;
+                var name = Shorten(baseName, Math.Clamp(availableLength, MinNameLength, MaxNameLength));
+                var candidate = Path.Combine(directoryPath, $"{name}{suffix}");
                 if (!File.Exists(candidate))
                 {
                     return candidate;
                 }
             }
+        }
+
+        private static string Shorten(string value, int maxLength)
+        {
+            if (value.Length <= maxLength)
+            {
+                return value;
+            }
+
+            // Do not cut an emoji or other surrogate pair in half.
+            var length = char.IsHighSurrogate(value[maxLength - 1]) ? maxLength - 1 : maxLength;
+            return value[..length].TrimEnd('.', ' ');
         }
 
         private static string SanitizeName(string value)
@@ -322,7 +427,7 @@ internal static class Program
                 sanitized = $"{sanitized}_";
             }
 
-            return sanitized.Length <= 120 ? sanitized : sanitized[..120].TrimEnd();
+            return Shorten(sanitized, MaxNameLength);
         }
 
         private static bool IsReservedWindowsName(string value)
