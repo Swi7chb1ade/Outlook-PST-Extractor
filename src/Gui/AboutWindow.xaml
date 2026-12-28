@@ -18,16 +18,16 @@
 
         <StackPanel Margin="0,16,0,0">
             <TextBlock>
-                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/Outlook-PST-Extractor" RequestNavigate="OnNavigate">View on GitHub</Hyperlink>
+                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/OutlookPSTExtractor" RequestNavigate="OnNavigate">View on GitHub</Hyperlink>
             </TextBlock>
             <TextBlock Margin="0,8,0,0">
-                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases" RequestNavigate="OnNavigate">Releases and change notes</Hyperlink>
+                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/OutlookPSTExtractor/releases" RequestNavigate="OnNavigate">Releases and change notes</Hyperlink>
             </TextBlock>
             <TextBlock Margin="0,8,0,0">
-                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/Outlook-PST-Extractor/issues" RequestNavigate="OnNavigate">Report a problem</Hyperlink>
+                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/OutlookPSTExtractor/issues" RequestNavigate="OnNavigate">Report a problem</Hyperlink>
             </TextBlock>
             <TextBlock Margin="0,8,0,0">
-                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/Outlook-PST-Extractor/blob/main/LICENSE" RequestNavigate="OnNavigate">License: Unlicense (public domain)</Hyperlink>
+                <Hyperlink NavigateUri="https://github.com/Swi7chb1ade/OutlookPSTExtractor/blob/main/LICENSE" RequestNavigate="OnNavigate">License: Unlicense (public domain)</Hyperlink>
             </TextBlock>
         </StackPanel>
 

@@ -2,6 +2,14 @@
 
 Each release on GitHub uses the matching section below as its release notes.
 
+## [1.4.1] - 2026-12-28
+
+### Changed
+
+- The project has moved to [OutlookPSTExtractor](https://github.com/Swi7chb1ade/OutlookPSTExtractor) on GitHub. The links in the About window and README now use the new address.
+
+Nothing else has changed since 1.4.0.
+
 ## [1.4.0] - 2026-12-28
 
 ### Added
@@ -79,8 +87,9 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 - Initial release.
 
-[1.4.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.3.0...v1.4.0
-[1.3.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.2.0...v1.3.0
-[1.2.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/Release...v1.1.0
-[1.0.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/tag/Release
+[1.4.1]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.4.0...v1.4.1
+[1.4.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/Release...v1.1.0
+[1.0.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/releases/tag/Release

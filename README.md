@@ -4,7 +4,7 @@
 
 **Turn an Outlook `.pst` file into individual `.msg` emails, with your folder structure intact.**
 
-[![Release](https://img.shields.io/github/v/release/Swi7chb1ade/Outlook-PST-Extractor?style=for-the-badge&display_name=tag&label=release&color=2ea44f)](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Swi7chb1ade/OutlookPSTExtractor?style=for-the-badge&display_name=tag&label=release&color=2ea44f)](https://github.com/Swi7chb1ade/OutlookPSTExtractor/releases/latest)
 [![.NET 10 LTS](https://img.shields.io/badge/.NET-10_LTS-512BD4?style=for-the-badge)](https://dotnet.microsoft.com/download/dotnet/10.0)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=for-the-badge)
 ![Classic Outlook](https://img.shields.io/badge/Outlook-Classic-0f6cbd?style=for-the-badge)
@@ -47,7 +47,7 @@
 
 **Then**
 
-1. Download one of these from the [**latest release**](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/latest):
+1. Download one of these from the [**latest release**](https://github.com/Swi7chb1ade/OutlookPSTExtractor/releases/latest):
 
    | Download | Size | Needs .NET installed? |
    |---|---|---|
@@ -140,8 +140,8 @@ C:\Exports\archive
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
-git clone https://github.com/Swi7chb1ade/Outlook-PST-Extractor.git
-cd Outlook-PST-Extractor
+git clone https://github.com/Swi7chb1ade/OutlookPSTExtractor.git
+cd OutlookPSTExtractor
 dotnet run --project src/Gui
 ```
 
@@ -167,7 +167,7 @@ GitHub Actions builds both versions, zips them and publishes the release with th
 
 ## 🐛 Reporting a bug
 
-Please [open an issue](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/issues) and include:
+Please [open an issue](https://github.com/Swi7chb1ade/OutlookPSTExtractor/issues) and include:
 
 - what you expected and what happened
 - the error text and exit code
@@ -179,7 +179,7 @@ Please don't attach your PST or exported emails, as issues are public.
 
 ## 🤖 AI disclaimer
 
-This app's code and documentation were written with the help of AI (Anthropic's Claude), directed by a human. It may contain mistakes, so please [report anything that looks wrong](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/issues) and keep your original PST.
+This app's code and documentation were written with the help of AI (Anthropic's Claude), directed by a human. It may contain mistakes, so please [report anything that looks wrong](https://github.com/Swi7chb1ade/OutlookPSTExtractor/issues) and keep your original PST.
 
 ---
 
