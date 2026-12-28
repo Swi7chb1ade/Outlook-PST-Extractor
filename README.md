@@ -12,6 +12,11 @@
 
 [Features](#-features) • [Installation](#-installation) • [Usage](#-usage) • [Output](#-output) • [Limitations](#-limitations) • [Building](#-building-and-releasing)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/app-dark.png">
+  <img src="docs/app-light.png" width="560" alt="The app with a password-protected PST and an output folder selected, ready to export">
+</picture>
+
 </div>
 
 ---
@@ -20,12 +25,14 @@
 
 | | Feature | What it does |
 |:---:|---|---|
+| 🪟 | **Simple app** | Choose a PST, choose a folder, export. Follows your Windows light or dark mode. |
 | 📨 | **Every email exported** | Saves each email as its own Unicode `.msg` file, named after its subject. |
 | 📁 | **Folders preserved** | Recreates the PST's folders and subfolders on disk. |
 | 🔢 | **Duplicate subjects** | Numbers emails that share a subject, so nothing is overwritten. |
 | 🧹 | **Safe file names** | Replaces characters Windows doesn't allow and shortens long names. |
 | 🩹 | **Keeps going** | Reports and skips an email or folder it can't read, then carries on. |
-| 🔐 | **Password-protected PSTs** | Lets Outlook ask for the password. The app never sees it. |
+| 🔐 | **Password-protected PSTs** | Detects a password as soon as you choose the file. Outlook then asks for it, and the app never sees it. |
+| ⌨️ | **Command line too** | Includes a separate command-line version for scripts. |
 | 🔌 | **Leaves Outlook as it was** | A PST you already had open in Outlook stays open afterwards. |
 
 ---
@@ -36,12 +43,19 @@
 
 - Windows 11
 - Classic Outlook for Windows, installed and set up
-- [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 **Then**
 
-1. Download the zip from the [**latest release**](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/latest).
-2. Extract it to a folder of your choice.
+1. Download one of these from the [**latest release**](https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/latest):
+
+   | Download | Size | Needs .NET installed? |
+   |---|---|---|
+   | **`standalone`** (recommended) | About 90 MB | No |
+   | **`needs-dotnet10`** | Under 1 MB | Yes, the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64) |
+
+2. Extract the zip to a folder of your choice.
+
+Both do exactly the same thing. If you're not sure, choose `standalone`.
 
 > [!IMPORTANT]
 > The new Outlook for Windows won't work. It doesn't support the COM automation this app relies on.
@@ -50,16 +64,25 @@
 
 ## 🚀 Usage
 
-Open a terminal in the extracted folder, then give the app your PST file and an output folder:
+1. Open `OutlookPstExtractor.exe`.
+2. Choose your PST file, or drop it onto the window.
+3. Choose an output folder.
+4. Select **Export**.
+
+If the PST has a password, Outlook asks for it when the export starts. You can cancel at any time; emails already exported are kept.
+
+> [!TIP]
+> If the export seems stuck, Outlook may be asking for the PST's password. Look for the prompt behind your other windows.
+
+### Command line
+
+For scripts, use `PSTExporterApp.exe` from the same folder:
 
 ```powershell
 .\PSTExporterApp.exe "C:\Mail\archive.pst" "C:\Exports\archive"
 ```
 
 The output folder is created if it doesn't exist. Use `--help` to see the usage text.
-
-> [!TIP]
-> If the export seems stuck, Outlook may be asking for the PST's password. Look for the prompt behind your other windows.
 
 <details>
 <summary><b>Exit codes for scripts</b></summary>
@@ -115,7 +138,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 ```powershell
 git clone https://github.com/Swi7chb1ade/Outlook-PST-Extractor.git
 cd Outlook-PST-Extractor
-dotnet run -- "C:\Mail\archive.pst" "C:\Exports\archive"
+dotnet run --project src/Gui
 ```
 
 <details>
@@ -123,7 +146,7 @@ dotnet run -- "C:\Mail\archive.pst" "C:\Exports\archive"
 
 <br>
 
-1. Set `<Version>` in `PSTExporterApp.csproj`.
+1. Set `<Version>` in `Directory.Build.props`.
 2. Add a matching section to [CHANGELOG.md](CHANGELOG.md).
 3. Commit and push to `main`, then push a tag with the same version:
 
@@ -132,7 +155,7 @@ dotnet run -- "C:\Mail\archive.pst" "C:\Exports\archive"
    git push origin v1.2.3
    ```
 
-GitHub Actions builds the app, zips it and publishes the release with those notes. It stops if the tag, project version and changelog don't match.
+GitHub Actions builds both versions, zips them and publishes the release with those notes. It stops if the tag, project version and changelog don't match.
 
 </details>
 

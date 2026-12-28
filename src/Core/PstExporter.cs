@@ -1,46 +1,36 @@
 using System.Runtime.InteropServices;
 
-namespace PSTExporterApp;
+namespace PstExtractor.Core;
 
-internal static class Program
+public sealed record ExportResult(int Exported, int Skipped, int Failed);
+
+/// <summary>Receives updates on the thread that runs the export.</summary>
+public interface IExportObserver
+{
+    void StoreOpened();
+
+    void Progress(string folder, int exported);
+
+    void Error(string message);
+}
+
+/// <summary>Exports the mail items in a PST to .msg files through Outlook.</summary>
+public static class PstExporter
 {
     private const string DefaultSubject = "No Subject";
     private const int OlObjectClassMail = 43;
     private const int OlSaveAsTypeMsgUnicode = 9;
-    private const int ExitFailed = 1;
-    private const int ExitPartial = 2;
 
-    [STAThread]
-    private static int Main(string[] args)
+    /// <summary>Runs the export. Call this from an STA thread.</summary>
+    public static ExportResult Export(string pstPath, string outputPath, IExportObserver observer, CancellationToken cancellationToken = default)
     {
-        if (HasHelpArgument(args))
-        {
-            PrintUsage();
-            return 0;
-        }
-
-        if (args.Length != 2)
-        {
-            PrintUsage();
-            return ExitFailed;
-        }
-
-        var pstPath = Path.GetFullPath(args[0]);
-        var outputPath = Path.GetFullPath(args[1]);
-
-        if (!File.Exists(pstPath))
-        {
-            Console.Error.WriteLine($"PST file not found: {pstPath}");
-            return ExitFailed;
-        }
-
-        Directory.CreateDirectory(outputPath);
-
         object? application = null;
         object? session = null;
 
         try
         {
+            Directory.CreateDirectory(outputPath);
+
             var outlookType = Type.GetTypeFromProgID("Outlook.Application")
                 ?? throw new InvalidOperationException("Microsoft Outlook is not installed or is not registered correctly.");
 
@@ -50,12 +40,7 @@ internal static class Program
             session = application.GetType().InvokeMember("Session", System.Reflection.BindingFlags.GetProperty, null, application, null)
                 ?? throw new InvalidOperationException("Unable to access the Outlook MAPI session.");
 
-            return ExportStore(session, pstPath, outputPath);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine(ex.GetBaseException().Message);
-            return ExitFailed;
+            return ExportStore(session, pstPath, outputPath, observer, cancellationToken);
         }
         finally
         {
@@ -64,7 +49,7 @@ internal static class Program
         }
     }
 
-    private static int ExportStore(object session, string pstPath, string outputPath)
+    private static ExportResult ExportStore(object session, string pstPath, string outputPath, IExportObserver observer, CancellationToken cancellationToken)
     {
         object? store = null;
         object? rootFolder = null;
@@ -72,11 +57,6 @@ internal static class Program
 
         try
         {
-            Console.WriteLine("Opening PST in Outlook...");
-            Console.WriteLine("If the PST is password protected, Outlook may show a password prompt.");
-            Console.WriteLine("If you do not see it, check behind other windows and complete it to continue.");
-            Console.WriteLine();
-
             // Only a PST that this app opened is removed from Outlook afterwards.
             store = FindStore(session, pstPath);
             if (store is null)
@@ -90,22 +70,11 @@ internal static class Program
             rootFolder = store.GetType().InvokeMember("GetRootFolder", System.Reflection.BindingFlags.InvokeMethod, null, store, null)
                 ?? throw new InvalidOperationException("Unable to read the root folder from the PST.");
 
-            var exporter = new MailExporter();
+            observer.StoreOpened();
+
+            var exporter = new MailExporter(observer, cancellationToken);
             exporter.ExportFolder(rootFolder, outputPath);
-
-            Console.WriteLine($"Exported {exporter.ExportedCount} mail item(s) to {outputPath}");
-            if (exporter.SkippedItemCount > 0)
-            {
-                Console.WriteLine($"Skipped {exporter.SkippedItemCount} non-mail item(s).");
-            }
-
-            if (exporter.FailedCount > 0)
-            {
-                Console.Error.WriteLine($"Failed to export {exporter.FailedCount} item(s) or folder(s). See the errors above.");
-                return ExitPartial;
-            }
-
-            return 0;
+            return new ExportResult(exporter.ExportedCount, exporter.SkippedItemCount, exporter.FailedCount);
         }
         finally
         {
@@ -123,23 +92,6 @@ internal static class Program
             ReleaseComObject(rootFolder);
             ReleaseComObject(store);
         }
-    }
-
-    private static bool HasHelpArgument(IEnumerable<string> args) =>
-        args.Any(arg => string.Equals(arg, "--help", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(arg, "-h", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(arg, "/?", StringComparison.OrdinalIgnoreCase));
-
-    private static void PrintUsage()
-    {
-        Console.WriteLine("Usage:");
-        Console.WriteLine("  PSTExporterApp.exe <path-to-pst> <output-folder>");
-        Console.WriteLine();
-        Console.WriteLine("Example:");
-        Console.WriteLine(@"  PSTExporterApp.exe C:\Mail\archive.pst C:\Exports\archive");
-        Console.WriteLine();
-        Console.WriteLine("Requirements:");
-        Console.WriteLine("  Microsoft Outlook must be installed on this machine.");
     }
 
     private static object? FindStore(object session, string pstPath)
@@ -197,7 +149,7 @@ internal static class Program
         }
     }
 
-    private sealed class MailExporter
+    private sealed class MailExporter(IExportObserver observer, CancellationToken cancellationToken)
     {
         private const int MaxNameLength = 120;
         private const int MinNameLength = 20;
@@ -213,6 +165,7 @@ internal static class Program
         {
             var folderName = folder.GetType().InvokeMember("Name", System.Reflection.BindingFlags.GetProperty, null, folder, null) as string;
             var currentOutputPath = CreateFolderPath(parentOutputPath, folderName ?? "Root");
+            observer.Progress(folderName ?? "Root", ExportedCount);
 
             TryExport(() => ExportItems(folder, currentOutputPath), $"items in {currentOutputPath}");
             TryExport(() => ExportSubfolders(folder, currentOutputPath), $"subfolders of {currentOutputPath}");
@@ -224,10 +177,10 @@ internal static class Program
             {
                 export();
             }
-            catch (Exception ex) when (!IsOutlookUnavailable(ex))
+            catch (Exception ex) when (ex is not OperationCanceledException && !IsOutlookUnavailable(ex))
             {
                 FailedCount++;
-                Console.Error.WriteLine($"Failed to export {description}: {ex.GetBaseException().Message}");
+                observer.Error($"Failed to export {description}: {ex.GetBaseException().Message}");
             }
         }
 
@@ -254,6 +207,8 @@ internal static class Program
 
         private void ExportItem(object items, int index, string outputPath)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             object? item = null;
             try
             {
@@ -263,6 +218,7 @@ internal static class Program
                 if (objectClass == OlObjectClassMail)
                 {
                     ExportMailItem(item!, outputPath);
+                    observer.Progress(Path.GetFileName(outputPath), ExportedCount);
                 }
                 else
                 {
@@ -341,7 +297,7 @@ internal static class Program
             ExportedCount++;
         }
 
-        private static void DeletePartialFile(string path)
+        private void DeletePartialFile(string path)
         {
             try
             {
@@ -349,7 +305,7 @@ internal static class Program
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Console.Error.WriteLine($"Could not delete incomplete file {path}: {ex.Message}");
+                observer.Error($"Could not delete incomplete file {path}: {ex.Message}");
             }
         }
 

@@ -9,9 +9,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $version = $Tag -replace '^v', ''
 
-$projectVersion = ([xml](Get-Content "$root/PSTExporterApp.csproj" -Raw)).Project.PropertyGroup.Version
+$projectVersion = ([xml](Get-Content "$root/Directory.Build.props" -Raw)).Project.PropertyGroup.Version
 if ($projectVersion -ne $version) {
-    throw "Tag $Tag does not match <Version>$projectVersion</Version> in PSTExporterApp.csproj."
+    throw "Tag $Tag does not match <Version>$projectVersion</Version> in Directory.Build.props."
 }
 
 $changelog = Get-Content "$root/CHANGELOG.md" -Raw

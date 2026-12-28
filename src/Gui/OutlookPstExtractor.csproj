@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>PstExtractor.Gui</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- ThemeMode is still marked experimental in WPF. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" />
+    <ProjectReference Include="..\Core\PstExporter.Core.csproj" />
+  </ItemGroup>
+
+</Project>

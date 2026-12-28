@@ -2,6 +2,24 @@
 
 Each release on GitHub uses the matching section below as its release notes.
 
+## [1.2.0] - 2026-12-28
+
+### Added
+
+- **A Windows app**, `OutlookPstExtractor.exe`. Choose a PST and an output folder, then export. You can also drop a PST onto the window.
+- Light and dark mode, following your Windows setting.
+- Password detection. The app tells you as soon as you choose a protected PST, and brings Outlook's password prompt to the front.
+- **Two downloads.** `standalone` has .NET built in, so there's nothing else to install. `needs-dotnet10` is much smaller, but uses the .NET 10 Desktop Runtime on your PC.
+- Live progress, a cancel button and a list of anything that couldn't be exported.
+
+### Changed
+
+- The command-line version, `PSTExporterApp.exe`, is still included and works as before. It now mentions passwords only when the PST might have one.
+
+### Upgrading
+
+If you're not sure which download to choose, use `standalone`. The `needs-dotnet10` version needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64); the plain .NET 10 Runtime used by 1.1.0 isn't enough for the new Windows app.
+
 ## [1.1.0] - 2026-12-28
 
 ### Changed
@@ -34,5 +52,6 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 - Initial release.
 
+[1.2.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/Release...v1.1.0
 [1.0.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/tag/Release
