@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using PstExtractor.Core;
 
 namespace PSTExporterApp;
@@ -9,6 +11,26 @@ internal static class Program
 
     [STAThread]
     private static int Main(string[] args)
+    {
+        // Show names in any language. Redirected output keeps the encoding its reader expects.
+        if (Console.IsOutputRedirected || Console.IsErrorRedirected)
+        {
+            return Run(args, () => { });
+        }
+
+        var originalEncoding = Console.OutputEncoding;
+        try
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            return Run(args, () => Console.OutputEncoding = originalEncoding);
+        }
+        finally
+        {
+            Console.OutputEncoding = originalEncoding;
+        }
+    }
+
+    private static int Run(string[] args, Action restoreConsole)
     {
         if (HasHelpArgument(args))
         {
@@ -22,8 +44,18 @@ internal static class Program
             return ExitFailed;
         }
 
-        var pstPath = Path.GetFullPath(args[0]);
-        var outputPath = Path.GetFullPath(args[1]);
+        string pstPath;
+        string outputPath;
+        try
+        {
+            pstPath = Path.GetFullPath(args[0]);
+            outputPath = Path.GetFullPath(args[1]);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            Console.Error.WriteLine($"Invalid path: {ex.Message}");
+            return ExitFailed;
+        }
 
         if (!File.Exists(pstPath))
         {
@@ -40,14 +72,34 @@ internal static class Program
 
         Console.WriteLine();
 
+        // Ctrl+C stops the export cleanly so the PST is closed in Outlook. A second one quits at once.
+        var cancellation = new CancellationTokenSource();
+        using var observer = new ConsoleObserver();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            if (cancellation.IsCancellationRequested)
+            {
+                restoreConsole();
+                return;
+            }
+
+            e.Cancel = true;
+            observer.Cancelling();
+            cancellation.Cancel();
+        };
+
         ExportResult result;
         try
         {
-            result = PstExporter.Export(pstPath, outputPath, new ConsoleObserver());
+            result = PstExporter.Export(pstPath, outputPath, observer, cancellation.Token);
+            observer.EndProgress();
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine(ex.GetBaseException().Message);
+            observer.EndProgress();
+            Console.Error.WriteLine(ex is OperationCanceledException || cancellation.IsCancellationRequested
+                ? "Export cancelled. Emails already exported were kept."
+                : ex.GetBaseException().Message);
             return ExitFailed;
         }
 
@@ -83,16 +135,95 @@ internal static class Program
         Console.WriteLine("  Microsoft Outlook must be installed on this machine.");
     }
 
-    private sealed class ConsoleObserver : IExportObserver
+    // Ctrl+C and the timer run on other threads, so every write is made under the lock.
+    private sealed class ConsoleObserver : IExportObserver, IDisposable
     {
+        private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(100);
+        private static readonly TimeSpan SlowOpening = TimeSpan.FromSeconds(10);
+
+        // Keep scripts and log files free of the updating progress line.
+        private readonly bool _showProgress = !Console.IsOutputRedirected;
+        private readonly Lock _lock = new();
+        private readonly Timer _slowOpeningTimer;
+        private long _lastProgress;
+        private int _lineLength;
+        private bool _opened;
+        private bool _cancelling;
+
+        public ConsoleObserver() => _slowOpeningTimer = new Timer(_ =>
+        {
+            lock (_lock)
+            {
+                if (!_opened && !_cancelling)
+                {
+                    Console.Error.WriteLine("Still waiting for Outlook. Check whether it has a dialog or password window open.");
+                }
+            }
+        }, null, SlowOpening, Timeout.InfiniteTimeSpan);
+
+        public void Dispose() => _slowOpeningTimer.Dispose();
+
         public void StoreOpened()
         {
+            lock (_lock)
+            {
+                _opened = true;
+            }
         }
 
-        public void Progress(string folder, int exported)
+        public void Progress(ExportProgress progress)
         {
+            lock (_lock)
+            {
+                var finished = progress.Processed == progress.Total;
+                if (!_showProgress || _cancelling || (!finished && Stopwatch.GetElapsedTime(_lastProgress) < ProgressInterval))
+                {
+                    return;
+                }
+
+                _lastProgress = Stopwatch.GetTimestamp();
+                var percent = progress.Total == 0 ? 100 : (int)(100L * progress.Processed / progress.Total);
+                var line = $"Exporting... {percent}% ({progress.Processed:N0} of {progress.Total:N0} items)";
+
+                // A line that wraps cannot be redrawn in place.
+                var width = Math.Max(1, Console.WindowWidth - 1);
+                line = line.Length > width ? line[..width] : line;
+                Console.Write($"\r{line.PadRight(Math.Min(_lineLength, width))}");
+                _lineLength = line.Length;
+            }
         }
 
-        public void Error(string message) => Console.Error.WriteLine(message);
+        public void Error(string message)
+        {
+            lock (_lock)
+            {
+                EndProgress();
+                Console.Error.WriteLine(message);
+            }
+        }
+
+        public void StoreNotClosed(string message) => Error(message);
+
+        public void Cancelling()
+        {
+            lock (_lock)
+            {
+                _cancelling = true;
+                Error("Cancelling... Close any open Outlook dialog or password window. Press Ctrl+C again to quit now, which may leave the PST open in Outlook.");
+            }
+        }
+
+        public void EndProgress()
+        {
+            lock (_lock)
+            {
+                _opened = true;
+                if (_lineLength > 0)
+                {
+                    Console.WriteLine();
+                    _lineLength = 0;
+                }
+            }
+        }
     }
 }

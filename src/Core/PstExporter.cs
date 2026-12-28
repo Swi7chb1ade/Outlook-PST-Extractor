@@ -4,14 +4,23 @@ namespace PstExtractor.Core;
 
 public sealed record ExportResult(int Exported, int Skipped, int Failed);
 
+/// <param name="Folder">The folder being exported.</param>
+/// <param name="Exported">Emails saved so far.</param>
+/// <param name="Processed">Items handled so far, including skipped and failed ones.</param>
+/// <param name="Total">Items in the whole PST.</param>
+public sealed record ExportProgress(string Folder, int Exported, int Processed, int Total);
+
 /// <summary>Receives updates on the thread that runs the export.</summary>
 public interface IExportObserver
 {
     void StoreOpened();
 
-    void Progress(string folder, int exported);
+    void Progress(ExportProgress progress);
 
     void Error(string message);
+
+    /// <summary>The PST was opened for the export but is, or may be, still open in Outlook.</summary>
+    void StoreNotClosed(string message);
 }
 
 /// <summary>Exports the mail items in a PST to .msg files through Outlook.</summary>
@@ -20,10 +29,19 @@ public static class PstExporter
     private const string DefaultSubject = "No Subject";
     private const int OlObjectClassMail = 43;
     private const int OlSaveAsTypeMsgUnicode = 9;
+    private const int ServerExecutionFailed = unchecked((int)0x80080005);
+    private static readonly TimeSpan BusyTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan CleanupBusyTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Runs the export. Call this from an STA thread.</summary>
     public static ExportResult Export(string pstPath, string outputPath, IExportObserver observer, CancellationToken cancellationToken = default)
     {
+        // Outlook would create a new, empty PST if the file did not exist.
+        if (!File.Exists(pstPath))
+        {
+            throw new FileNotFoundException($"PST file not found: {pstPath}");
+        }
+
         object? application = null;
         object? session = null;
 
@@ -34,126 +52,233 @@ public static class PstExporter
             var outlookType = Type.GetTypeFromProgID("Outlook.Application")
                 ?? throw new InvalidOperationException("Microsoft Outlook is not installed or is not registered correctly.");
 
-            application = Activator.CreateInstance(outlookType)
-                ?? throw new InvalidOperationException("Unable to start Microsoft Outlook.");
-
-            session = application.GetType().InvokeMember("Session", System.Reflection.BindingFlags.GetProperty, null, application, null)
+            application = StartOutlook(outlookType);
+            cancellationToken.ThrowIfCancellationRequested();
+            session = new OutlookCom(BusyTimeout, cancellationToken).Get(application, "Session")
                 ?? throw new InvalidOperationException("Unable to access the Outlook MAPI session.");
 
             return ExportStore(session, pstPath, outputPath, observer, cancellationToken);
         }
         finally
         {
-            ReleaseComObject(session);
-            ReleaseComObject(application);
+            OutlookCom.Release(session);
+            OutlookCom.Release(application);
+        }
+    }
+
+    private static object StartOutlook(Type outlookType)
+    {
+        try
+        {
+            return Activator.CreateInstance(outlookType)
+                ?? throw new InvalidOperationException("Unable to start Microsoft Outlook.");
+        }
+        catch (COMException ex) when (ex.HResult == ServerExecutionFailed)
+        {
+            throw new InvalidOperationException("Unable to connect to Outlook. If only one of Outlook and this app is running as administrator, restart it so both run the same way.");
         }
     }
 
     private static ExportResult ExportStore(object session, string pstPath, string outputPath, IExportObserver observer, CancellationToken cancellationToken)
     {
+        var com = new OutlookCom(BusyTimeout, cancellationToken);
         object? store = null;
         object? rootFolder = null;
-        var addedStore = false;
+        List<string?>? idsBeforeAdding = null;
 
         try
         {
-            // Only a PST that this app opened is removed from Outlook afterwards.
-            store = FindStore(session, pstPath);
+            store = FindStore(com, session, candidate => HasPath(com, candidate, pstPath));
             if (store is null)
             {
-                session.GetType().InvokeMember("AddStore", System.Reflection.BindingFlags.InvokeMethod, null, session, [pstPath]);
-                addedStore = true;
-                store = FindStore(session, pstPath)
-                    ?? throw new InvalidOperationException($"Unable to open PST store: {pstPath}");
+                var ids = StoreIds(com, session);
+                com.Call(session, "AddStore", pstPath);
+                idsBeforeAdding = ids;
+
+                store = FindStore(com, session, candidate => HasPath(com, candidate, pstPath))
+                    ?? FindAddedStore(com, session, pstPath, ids)
+                    ?? throw new InvalidOperationException($"Unable to find the PST in Outlook. If it is already open there, close it and try again: {pstPath}");
             }
 
-            rootFolder = store.GetType().InvokeMember("GetRootFolder", System.Reflection.BindingFlags.InvokeMethod, null, store, null)
+            rootFolder = com.Call(store, "GetRootFolder")
                 ?? throw new InvalidOperationException("Unable to read the root folder from the PST.");
 
             observer.StoreOpened();
 
-            var exporter = new MailExporter(observer, cancellationToken);
-            exporter.ExportFolder(rootFolder, outputPath);
+            var exporter = new MailExporter(com, observer, cancellationToken);
+            exporter.Export(rootFolder, outputPath);
             return new ExportResult(exporter.ExportedCount, exporter.SkippedItemCount, exporter.FailedCount);
         }
         finally
         {
-            if (addedStore && rootFolder is not null)
-            {
-                try
-                {
-                    session.GetType().InvokeMember("RemoveStore", System.Reflection.BindingFlags.InvokeMethod, null, session, [rootFolder]);
-                }
-                catch
-                {
-                }
-            }
+            OutlookCom.Release(rootFolder);
+            OutlookCom.Release(store);
 
-            ReleaseComObject(rootFolder);
-            ReleaseComObject(store);
+            if (idsBeforeAdding is not null)
+            {
+                CloseAddedStore(session, pstPath, idsBeforeAdding, observer);
+            }
         }
     }
 
-    private static object? FindStore(object session, string pstPath)
+    // Only a PST that this app opened is removed from Outlook. This runs however the export
+    // ended, so it finds the store again and ignores cancellation.
+    private static void CloseAddedStore(object session, string pstPath, List<string?> idsBefore, IExportObserver observer)
     {
-        var normalizedPstPath = Path.GetFullPath(pstPath);
+        var com = new OutlookCom(CleanupBusyTimeout, CancellationToken.None);
+        object? store = null;
+        object? rootFolder = null;
+
+        try
+        {
+            store = FindAddedStore(com, session, pstPath, idsBefore);
+            if (store is null)
+            {
+                if (StoreIds(com, session).Count > idsBefore.Count)
+                {
+                    observer.StoreNotClosed("The PST may still be open in Outlook. You can close it there yourself.");
+                }
+
+                return;
+            }
+
+            rootFolder = com.Call(store, "GetRootFolder")!;
+            com.Call(session, "RemoveStore", rootFolder);
+        }
+        catch (Exception ex)
+        {
+            observer.StoreNotClosed($"The PST could not be closed in Outlook. You can close it there yourself. {ex.GetBaseException().Message}");
+        }
+        finally
+        {
+            OutlookCom.Release(rootFolder);
+            OutlookCom.Release(store);
+        }
+    }
+
+    private static bool HasPath(OutlookCom com, object store, string pstPath) =>
+        com.Get(store, "FilePath") is string path &&
+        !string.IsNullOrWhiteSpace(path) &&
+        string.Equals(Path.GetFullPath(path), Path.GetFullPath(pstPath), StringComparison.OrdinalIgnoreCase);
+
+    // Finds the store that AddStore created, or null if none was created or it is not certain which.
+    private static object? FindAddedStore(OutlookCom com, object session, string pstPath, List<string?> idsBefore)
+    {
+        var idsAfter = StoreIds(com, session);
+        if (idsAfter.Count <= idsBefore.Count)
+        {
+            return null;
+        }
+
+        var byPath = FindStore(com, session, candidate =>
+            HasPath(com, candidate, pstPath) && com.Get(candidate, "StoreID") is string id && !idsBefore.Contains(id));
+        if (byPath is not null)
+        {
+            return byPath;
+        }
+
+        // Outlook can report another form of the path, such as a network path for a mapped drive.
+        // The only new store is then the PST, as long as every store could be identified.
+        if (idsBefore.Contains(null) || idsAfter.Contains(null) || idsAfter.Except(idsBefore).ToList() is not [{ } newId])
+        {
+            return null;
+        }
+
+        return FindStore(com, session, candidate => com.Get(candidate, "StoreID") as string == newId);
+    }
+
+    // One entry per store. A null marks a store whose ID could not be read.
+    private static List<string?> StoreIds(OutlookCom com, object session)
+    {
+        var ids = new List<string?>();
+        var stores = com.Get(session, "Stores")!;
+        try
+        {
+            var count = com.GetInt(stores, "Count");
+            for (var i = 1; i <= count; i++)
+            {
+                object? store = null;
+                string? id = null;
+                try
+                {
+                    store = com.Get(stores, "Item", i);
+                    id = store is null ? null : com.Get(store, "StoreID") as string;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && !OutlookCom.IsUnavailable(ex))
+                {
+                    // Recorded as null below.
+                }
+                finally
+                {
+                    OutlookCom.Release(store);
+                }
+
+                ids.Add(id);
+            }
+        }
+        finally
+        {
+            OutlookCom.Release(stores);
+        }
+
+        return ids;
+    }
+
+    private static object? FindStore(OutlookCom com, object session, Func<object, bool> isMatch)
+    {
         object? stores = null;
 
         try
         {
-            stores = session.GetType().InvokeMember("Stores", System.Reflection.BindingFlags.GetProperty, null, session, null);
-            var count = Convert.ToInt32(stores!.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, stores, null));
+            stores = com.Get(session, "Stores")!;
+            var count = com.GetInt(stores, "Count");
 
             for (var i = 1; i <= count; i++)
             {
                 object? candidate = null;
                 try
                 {
-                    candidate = stores.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, stores, [i]);
-                    var filePath = candidate?.GetType().InvokeMember("FilePath", System.Reflection.BindingFlags.GetProperty, null, candidate, null) as string;
-                    if (candidate is not null &&
-                        !string.IsNullOrWhiteSpace(filePath) &&
-                        string.Equals(Path.GetFullPath(filePath), normalizedPstPath, StringComparison.OrdinalIgnoreCase))
+                    candidate = com.Get(stores, "Item", i);
+                    if (candidate is not null && isMatch(candidate))
                     {
                         return candidate;
                     }
                 }
-                catch (Exception ex) when (!IsOutlookUnavailable(ex))
+                catch (Exception ex) when (ex is not OperationCanceledException && !OutlookCom.IsUnavailable(ex))
                 {
-                    // Some stores do not expose a file path, so they cannot be the PST.
+                    // Some stores do not expose these properties, so they cannot be the PST.
                 }
 
-                ReleaseComObject(candidate);
+                OutlookCom.Release(candidate);
             }
         }
         finally
         {
-            ReleaseComObject(stores);
+            OutlookCom.Release(stores);
         }
 
         return null;
     }
 
-    // Once Outlook has closed or crashed, every further call would fail too.
-    private static bool IsOutlookUnavailable(Exception ex) =>
-        ex.GetBaseException().HResult is
-            unchecked((int)0x800706BA) or // RPC server unavailable
-            unchecked((int)0x800706BE) or // RPC call failed
-            unchecked((int)0x80010108);   // Object disconnected from its clients
-
-    private static void ReleaseComObject(object? value)
-    {
-        if (value is not null && Marshal.IsComObject(value))
-        {
-            Marshal.FinalReleaseComObject(value);
-        }
-    }
-
-    private sealed class MailExporter(IExportObserver observer, CancellationToken cancellationToken)
+    private sealed class MailExporter(OutlookCom com, IExportObserver observer, CancellationToken cancellationToken)
     {
         private const int MaxNameLength = 120;
         private const int MinNameLength = 20;
         private const int MaxOutlookPathLength = 259;
+
+        private static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
+
+        private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
+        // The next number to try for each repeated name, so finding a free one stays fast.
+        private readonly Dictionary<string, int> _nextNumber = new(StringComparer.OrdinalIgnoreCase);
+        private int _processed;
+        private int _total;
 
         public int ExportedCount { get; private set; }
 
@@ -161,11 +286,66 @@ public static class PstExporter
 
         public int FailedCount { get; private set; }
 
-        public void ExportFolder(object folder, string parentOutputPath)
+        public void Export(object rootFolder, string outputPath)
         {
-            var folderName = folder.GetType().InvokeMember("Name", System.Reflection.BindingFlags.GetProperty, null, folder, null) as string;
+            _total = CountItems(rootFolder);
+            ExportFolder(rootFolder, outputPath);
+        }
+
+        // Reads only the folder sizes, so this is quick even for a large PST.
+        private int CountItems(object folder)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var total = 0;
+            CountWhereReadable(folder, "Items", (_, count) => total += count);
+            CountWhereReadable(folder, "Folders", (folders, count) =>
+            {
+                for (var i = 1; i <= count; i++)
+                {
+                    object? child = null;
+                    try
+                    {
+                        child = com.Get(folders, "Item", i);
+                        total += child is null ? 0 : CountItems(child);
+                    }
+                    finally
+                    {
+                        OutlookCom.Release(child);
+                    }
+                }
+            });
+            return total;
+        }
+
+        private void CountWhereReadable(object folder, string collectionName, Action<object, int> count)
+        {
+            object? collection = null;
+            try
+            {
+                collection = com.Get(folder, collectionName)!;
+                count(collection, com.GetInt(collection, "Count"));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && !OutlookCom.IsUnavailable(ex))
+            {
+                // The export itself reports folders that cannot be read.
+            }
+            finally
+            {
+                OutlookCom.Release(collection);
+            }
+        }
+
+        private void ReportProgress(string folder) =>
+            observer.Progress(new ExportProgress(folder, ExportedCount, _processed, Math.Max(_total, _processed)));
+
+        private void ExportFolder(object folder, string parentOutputPath)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var folderName = com.Get(folder, "Name") as string;
             var currentOutputPath = CreateFolderPath(parentOutputPath, folderName ?? "Root");
-            observer.Progress(folderName ?? "Root", ExportedCount);
+            ReportProgress(Path.GetFileName(currentOutputPath));
 
             TryExport(() => ExportItems(folder, currentOutputPath), $"items in {currentOutputPath}");
             TryExport(() => ExportSubfolders(folder, currentOutputPath), $"subfolders of {currentOutputPath}");
@@ -177,7 +357,7 @@ public static class PstExporter
             {
                 export();
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && !IsOutlookUnavailable(ex))
+            catch (Exception ex) when (ex is not OperationCanceledException && !OutlookCom.IsUnavailable(ex))
             {
                 FailedCount++;
                 observer.Error($"Failed to export {description}: {ex.GetBaseException().Message}");
@@ -190,18 +370,47 @@ public static class PstExporter
 
             try
             {
-                items = folder.GetType().InvokeMember("Items", System.Reflection.BindingFlags.GetProperty, null, folder, null);
-                var count = Convert.ToInt32(items!.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, items, null));
+                items = com.Get(folder, "Items");
+                var count = com.GetInt(items!, "Count");
+                var lastId = LastItemId(items!, count);
 
                 for (var i = 1; i <= count; i++)
                 {
                     var index = i;
-                    TryExport(() => ExportItem(items, index, outputPath), $"item {index} in {outputPath}");
+                    TryExport(() => ExportItem(items!, index, outputPath), $"item {index} in {outputPath}");
+                    _processed++;
+                    ReportProgress(Path.GetFileName(outputPath));
+                }
+
+                // Items are read by position, so removing one in Outlook shifts the rest and can hide another.
+                var countAfter = com.GetInt(items!, "Count");
+                if (countAfter != count || LastItemId(items!, countAfter) != lastId)
+                {
+                    FailedCount++;
+                    observer.Error($"{outputPath} changed in Outlook during the export, so some emails may be missing. Export the PST again.");
                 }
             }
             finally
             {
-                ReleaseComObject(items);
+                OutlookCom.Release(items);
+            }
+        }
+
+        private string? LastItemId(object items, int count)
+        {
+            object? item = null;
+            try
+            {
+                item = count == 0 ? null : com.Get(items, "Item", count);
+                return item is null ? null : com.Get(item, "EntryID") as string;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && !OutlookCom.IsUnavailable(ex))
+            {
+                return null;
+            }
+            finally
+            {
+                OutlookCom.Release(item);
             }
         }
 
@@ -212,13 +421,10 @@ public static class PstExporter
             object? item = null;
             try
             {
-                item = items.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, items, [index]);
-                var objectClass = Convert.ToInt32(item?.GetType().InvokeMember("Class", System.Reflection.BindingFlags.GetProperty, null, item, null));
-
-                if (objectClass == OlObjectClassMail)
+                item = com.Get(items, "Item", index);
+                if (item is not null && com.GetInt(item, "Class") == OlObjectClassMail)
                 {
-                    ExportMailItem(item!, outputPath);
-                    observer.Progress(Path.GetFileName(outputPath), ExportedCount);
+                    ExportMailItem(item, outputPath);
                 }
                 else
                 {
@@ -227,7 +433,7 @@ public static class PstExporter
             }
             finally
             {
-                ReleaseComObject(item);
+                OutlookCom.Release(item);
             }
         }
 
@@ -237,18 +443,18 @@ public static class PstExporter
 
             try
             {
-                folders = folder.GetType().InvokeMember("Folders", System.Reflection.BindingFlags.GetProperty, null, folder, null);
-                var count = Convert.ToInt32(folders!.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, folders, null));
+                folders = com.Get(folder, "Folders");
+                var count = com.GetInt(folders!, "Count");
 
                 for (var i = 1; i <= count; i++)
                 {
                     var index = i;
-                    TryExport(() => ExportSubfolder(folders, index, outputPath), $"subfolder {index} of {outputPath}");
+                    TryExport(() => ExportSubfolder(folders!, index, outputPath), $"subfolder {index} of {outputPath}");
                 }
             }
             finally
             {
-                ReleaseComObject(folders);
+                OutlookCom.Release(folders);
             }
         }
 
@@ -257,7 +463,7 @@ public static class PstExporter
             object? childFolder = null;
             try
             {
-                childFolder = folders.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, folders, [index]);
+                childFolder = com.Get(folders, "Item", index);
                 if (childFolder is not null)
                 {
                     ExportFolder(childFolder, outputPath);
@@ -265,13 +471,13 @@ public static class PstExporter
             }
             finally
             {
-                ReleaseComObject(childFolder);
+                OutlookCom.Release(childFolder);
             }
         }
 
         private void ExportMailItem(object mailItem, string outputPath)
         {
-            var subject = mailItem.GetType().InvokeMember("Subject", System.Reflection.BindingFlags.GetProperty, null, mailItem, null) as string;
+            var subject = com.Get(mailItem, "Subject") as string;
             var baseFileName = SanitizeName(string.IsNullOrWhiteSpace(subject) ? DefaultSubject : subject);
             var filePath = GetUniquePath(outputPath, baseFileName, ".msg");
 
@@ -282,7 +488,7 @@ public static class PstExporter
 
             try
             {
-                mailItem.GetType().InvokeMember("SaveAs", System.Reflection.BindingFlags.InvokeMethod, null, mailItem, [savePath, OlSaveAsTypeMsgUnicode]);
+                com.Call(mailItem, "SaveAs", savePath, OlSaveAsTypeMsgUnicode);
                 if (savePath != filePath)
                 {
                     File.Move(savePath, filePath);
@@ -320,7 +526,7 @@ public static class PstExporter
         private static string GetUniqueDirectoryPath(string parentPath, string baseName)
         {
             var candidate = Path.Combine(parentPath, baseName);
-            if (!Directory.Exists(candidate))
+            if (!Path.Exists(candidate))
             {
                 return candidate;
             }
@@ -328,16 +534,17 @@ public static class PstExporter
             for (var index = 1; ; index++)
             {
                 candidate = Path.Combine(parentPath, $"{baseName} ({index})");
-                if (!Directory.Exists(candidate))
+                if (!Path.Exists(candidate))
                 {
                     return candidate;
                 }
             }
         }
 
-        private static string GetUniquePath(string directoryPath, string baseName, string extension)
+        private string GetUniquePath(string directoryPath, string baseName, string extension)
         {
-            for (var index = 0; ; index++)
+            var key = Path.Combine(directoryPath, baseName);
+            for (var index = _nextNumber.GetValueOrDefault(key); ; index++)
             {
                 var suffix = index == 0 ? extension : $" ({index}){extension}";
 
@@ -345,8 +552,13 @@ public static class PstExporter
                 var availableLength = MaxOutlookPathLength - directoryPath.Length - 1 - suffix.Length;
                 var name = Shorten(baseName, Math.Clamp(availableLength, MinNameLength, MaxNameLength));
                 var candidate = Path.Combine(directoryPath, $"{name}{suffix}");
-                if (!File.Exists(candidate))
+                if (!Path.Exists(candidate))
                 {
+                    if (index > 0)
+                    {
+                        _nextNumber[key] = index;
+                    }
+
                     return candidate;
                 }
             }
@@ -366,9 +578,8 @@ public static class PstExporter
 
         private static string SanitizeName(string value)
         {
-            var invalidChars = Path.GetInvalidFileNameChars();
             var sanitizedChars = value
-                .Select(ch => invalidChars.Contains(ch) ? '_' : ch)
+                .Select(ch => InvalidNameChars.Contains(ch) ? '_' : ch)
                 .ToArray();
 
             var sanitized = new string(sanitizedChars).Trim().TrimEnd('.', ' ');
@@ -378,43 +589,12 @@ public static class PstExporter
                 return DefaultSubject;
             }
 
-            if (IsReservedWindowsName(sanitized))
+            if (ReservedNames.Contains(sanitized))
             {
                 sanitized = $"{sanitized}_";
             }
 
             return Shorten(sanitized, MaxNameLength);
-        }
-
-        private static bool IsReservedWindowsName(string value)
-        {
-            var reservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "CON",
-                "PRN",
-                "AUX",
-                "NUL",
-                "COM1",
-                "COM2",
-                "COM3",
-                "COM4",
-                "COM5",
-                "COM6",
-                "COM7",
-                "COM8",
-                "COM9",
-                "LPT1",
-                "LPT2",
-                "LPT3",
-                "LPT4",
-                "LPT5",
-                "LPT6",
-                "LPT7",
-                "LPT8",
-                "LPT9"
-            };
-
-            return reservedNames.Contains(value);
         }
     }
 }

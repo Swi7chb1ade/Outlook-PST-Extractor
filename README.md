@@ -26,6 +26,7 @@
 | | Feature | What it does |
 |:---:|---|---|
 | 🪟 | **Simple app** | Choose a PST, choose a folder, export. Follows your Windows light or dark mode. |
+| 📊 | **Live progress** | Shows the percentage, items done and current folder while it exports. |
 | 📨 | **Every email exported** | Saves each email as its own Unicode `.msg` file, named after its subject. |
 | 📁 | **Folders preserved** | Recreates the PST's folders and subfolders on disk. |
 | 🔢 | **Duplicate subjects** | Numbers emails that share a subject, so nothing is overwritten. |
@@ -84,6 +85,8 @@ For scripts, use `PSTExporterApp.exe` from the same folder:
 
 The output folder is created if it doesn't exist. Use `--help` to see the usage text.
 
+Press Ctrl+C to cancel. If PowerShell is piping or saving the output, it ends the program at once, so the PST may stay open in Outlook and you can close it there yourself.
+
 <details>
 <summary><b>Exit codes for scripts</b></summary>
 
@@ -92,7 +95,7 @@ The output folder is created if it doesn't exist. Use `--help` to see the usage 
 | Code | Meaning |
 |:---:|---|
 | `0` | Everything was exported |
-| `1` | The export couldn't start, or an error stopped it |
+| `1` | The export couldn't start, or an error stopped it, or you cancelled |
 | `2` | The export finished, but some items or folders failed; the errors are listed in the output |
 
 </details>
@@ -126,6 +129,7 @@ C:\Exports\archive
 ## 📌 Limitations
 
 - **Very deep folders.** These emails are exported, but some apps can't open files whose full path is longer than 259 characters. A short output folder such as `C:\Exports` helps.
+- **Leave the PST alone while it exports.** Moving or deleting its emails in Outlook during an export can cause others to be missed. The app warns you if a folder changed.
 - **Running it again makes a second copy.** Existing exports aren't overwritten; a new numbered folder is created beside them.
 - **Large PSTs take time.** Speed depends on Outlook.
 

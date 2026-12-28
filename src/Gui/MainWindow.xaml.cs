@@ -2,7 +2,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Shell;
 using Microsoft.Win32;
 using PstExtractor.Core;
 
@@ -17,6 +19,8 @@ public partial class MainWindow : Window, IExportObserver
     private OutlookPromptWatcher? _promptWatcher;
     private int _exported;
     private bool _closeWhenDone;
+    private bool _opening;
+    private bool _storeNotClosed;
 
     public MainWindow() => InitializeComponent();
 
@@ -51,6 +55,7 @@ public partial class MainWindow : Window, IExportObserver
 
     private void OnDrop(object sender, DragEventArgs e)
     {
+        e.Handled = true;
         if (!IsExporting && DroppedPst(e) is { } path)
         {
             SelectPst(path);
@@ -59,7 +64,8 @@ public partial class MainWindow : Window, IExportObserver
 
     private static string? DroppedPst(DragEventArgs e) =>
         e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files &&
-        string.Equals(Path.GetExtension(files[0]), ".pst", StringComparison.OrdinalIgnoreCase)
+        string.Equals(Path.GetExtension(files[0]), ".pst", StringComparison.OrdinalIgnoreCase) &&
+        File.Exists(files[0])
             ? files[0]
             : null;
 
@@ -101,9 +107,12 @@ public partial class MainWindow : Window, IExportObserver
         _exported = 0;
         _errors.Clear();
         _export = new CancellationTokenSource();
+        _opening = true;
+        _storeNotClosed = false;
         SetExporting(true);
         ShowStatus("Opening the PST in Outlook…", mayPrompt ? "Enter the password in the Outlook window if it asks." : "");
         _promptWatcher = mayPrompt ? new OutlookPromptWatcher() : null;
+        _ = HintIfOpeningIsSlow(_export.Token);
 
         try
         {
@@ -118,7 +127,7 @@ public partial class MainWindow : Window, IExportObserver
                 ShowStatus($"{Count(result.Exported, "email")} exported", skipped);
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || _export.IsCancellationRequested)
         {
             ShowStatus("Export cancelled", $"{Count(_exported, "email")} exported before you cancelled.");
         }
@@ -128,15 +137,28 @@ public partial class MainWindow : Window, IExportObserver
         }
         finally
         {
+            _opening = false;
             StopWatchingForPrompt();
             _export.Dispose();
             _export = null;
             SetExporting(false);
         }
 
-        if (_closeWhenDone)
+        // Stay open if there is a warning to read.
+        if (_closeWhenDone && !_storeNotClosed)
         {
             Close();
+        }
+
+        _closeWhenDone = false;
+    }
+
+    private async Task HintIfOpeningIsSlow(CancellationToken cancellationToken)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(10), CancellationToken.None);
+        if (_opening && _export?.Token == cancellationToken && !cancellationToken.IsCancellationRequested)
+        {
+            ShowStatus("Still waiting for Outlook…", "Check whether Outlook has a dialog or password window open.");
         }
     }
 
@@ -163,11 +185,19 @@ public partial class MainWindow : Window, IExportObserver
         return completion.Task;
     }
 
-    void IExportObserver.StoreOpened() => Dispatcher.BeginInvoke(StopWatchingForPrompt);
-
-    void IExportObserver.Progress(string folder, int exported)
+    void IExportObserver.StoreOpened() => Dispatcher.BeginInvoke(() =>
     {
-        _exported = exported;
+        _opening = false;
+        StopWatchingForPrompt();
+        if (_export is { IsCancellationRequested: false })
+        {
+            ShowStatus("Counting emails…", "");
+        }
+    });
+
+    void IExportObserver.Progress(ExportProgress progress)
+    {
+        _exported = progress.Exported;
         if (_sinceProgress.IsRunning && _sinceProgress.Elapsed < ProgressInterval)
         {
             return;
@@ -178,7 +208,7 @@ public partial class MainWindow : Window, IExportObserver
         {
             if (_export is { IsCancellationRequested: false })
             {
-                ShowStatus($"{Count(exported, "email")} exported", folder);
+                ShowProgress(progress);
             }
         });
     }
@@ -191,8 +221,27 @@ public partial class MainWindow : Window, IExportObserver
         }
     }
 
+    private void ShowProgress(ExportProgress progress)
+    {
+        var fraction = progress.Total == 0 ? 0 : (double)progress.Processed / progress.Total;
+        Progress.IsIndeterminate = false;
+        Progress.Value = fraction;
+        Taskbar.ProgressState = TaskbarItemProgressState.Normal;
+        Taskbar.ProgressValue = fraction;
+        var percent = progress.Total == 0 ? 0 : (int)(100L * progress.Processed / progress.Total);
+        SetStatus($"Exporting… {percent}%", $"{progress.Processed:N0} of {Count(progress.Total, "item")} · {progress.Folder}");
+    }
+
+    void IExportObserver.StoreNotClosed(string message)
+    {
+        _storeNotClosed = true;
+        ((IExportObserver)this).Error(message);
+    }
+
     private void SetExporting(bool exporting)
     {
+        Progress.IsIndeterminate = true;
+        Taskbar.ProgressState = exporting ? TaskbarItemProgressState.Indeterminate : TaskbarItemProgressState.None;
         Inputs.IsEnabled = !exporting;
         ExportButton.Visibility = exporting ? Visibility.Collapsed : Visibility.Visible;
         CancelButton.Visibility = exporting ? Visibility.Visible : Visibility.Collapsed;
@@ -209,7 +258,14 @@ public partial class MainWindow : Window, IExportObserver
         ErrorList.Visibility = !exporting && ErrorList.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // Also announces the change to screen readers, so it is not used for frequent progress updates.
     private void ShowStatus(string title, string detail)
+    {
+        SetStatus(title, detail);
+        UIElementAutomationPeer.CreatePeerForElement(StatusTitle)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    private void SetStatus(string title, string detail)
     {
         StatusTitle.Text = title;
         StatusDetail.Text = detail;
@@ -224,7 +280,7 @@ public partial class MainWindow : Window, IExportObserver
     {
         _export?.Cancel();
         CancelButton.IsEnabled = false;
-        ShowStatus("Cancelling…", _promptWatcher is null ? "" : "Close Outlook's password window if it is still open.");
+        ShowStatus("Cancelling…", _opening ? "Close any open Outlook dialog or password window." : "");
     }
 
     private void OnOpenFolder(object sender, RoutedEventArgs e)

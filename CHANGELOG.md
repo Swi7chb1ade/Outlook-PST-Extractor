@@ -2,6 +2,27 @@
 
 Each release on GitHub uses the matching section below as its release notes.
 
+## [1.4.0] - 2026-12-28
+
+### Added
+
+- A real progress bar showing the percentage, items done and current folder. It also shows on the taskbar button.
+- Progress on the command line. It is left out when the output goes to a file or another program.
+
+### Fixed
+
+- Emails are no longer marked as failed while Outlook is busy, for example when it has a dialog open. The export waits and tries again.
+- If the PST has been moved or deleted, you now get an error. Before, the Windows app let Outlook create an empty PST and reported 0 emails.
+- Dropping a PST onto the file box now works. Before, only the space around it accepted files.
+- Cancelling, closing the window or pressing Ctrl+C now closes the PST in Outlook before stopping. If that isn't possible, you are told.
+- You are now warned if a folder changes in Outlook during the export, as some emails may be missing.
+- A subfolder is no longer skipped when its name matches an exported email file.
+- PSTs opened through a mapped drive are now recognised when Outlook reports their network path.
+- Folders with thousands of emails that share a subject export much faster.
+- Screen readers announce when an export starts, finishes or stops.
+- The command line shows folder names in any language.
+- Clearer messages when Outlook is slow to respond, when a path is invalid, when the app can't connect to Outlook, or when the PST can't be closed afterwards.
+
 ## [1.3.0] - 2026-12-28
 
 ### Added
@@ -58,6 +79,7 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 - Initial release.
 
+[1.4.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/Release...v1.1.0

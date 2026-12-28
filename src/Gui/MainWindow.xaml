@@ -8,9 +8,13 @@
         ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         AllowDrop="True"
-        DragOver="OnDragOver"
-        Drop="OnDrop"
+        PreviewDragEnter="OnDragOver"
+        PreviewDragOver="OnDragOver"
+        PreviewDrop="OnDrop"
         Closing="OnClosing">
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo x:Name="Taskbar" />
+    </Window.TaskbarItemInfo>
     <StackPanel Margin="28,20,28,28">
         <DockPanel>
             <Button DockPanel.Dock="Right" Content="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
@@ -66,7 +70,7 @@
                 Visibility="Collapsed" IsCancel="True" Click="OnCancel" />
 
         <StackPanel x:Name="StatusPanel" Visibility="Collapsed" Margin="0,18,0,0">
-            <ProgressBar x:Name="Progress" IsIndeterminate="True" Margin="0,0,0,12" AutomationProperties.Name="Export progress" />
+            <ProgressBar x:Name="Progress" IsIndeterminate="True" Maximum="1" Margin="0,0,0,12" AutomationProperties.Name="Export progress" />
             <TextBlock x:Name="StatusTitle" FontWeight="SemiBold" TextWrapping="Wrap"
                        AutomationProperties.LiveSetting="Polite" />
             <TextBlock x:Name="StatusDetail" Margin="0,2,0,0" Opacity="0.7" TextWrapping="Wrap" />
