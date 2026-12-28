@@ -2,6 +2,21 @@
 
 Each release on GitHub uses the matching section below as its release notes.
 
+## [1.5.0] - 2026-12-28
+
+### Added
+
+- **Contacts**, saved as `.vcf` files. Contact groups are saved as `.msg`.
+- **Calendar items**, saved as `.ics` files that start with the date. Repeating events, time zones and attached files are kept.
+- **Meeting invites, replies, cancellations and sharing invites**, saved as `.msg` files. Earlier versions skipped them.
+- A full `.msg` copy as well when a contact or calendar item has an attachment that `.vcf` or `.ics` can't hold.
+- Tick boxes in the app to choose what to export. Everything is on by default.
+- `--include` on the command line, for example `--include emails,contacts,calendar`.
+
+### Changed
+
+- The app now exports contacts and calendar items as well as emails unless you untick them. The command line still exports only emails unless you use `--include`.
+
 ## [1.4.1] - 2026-12-28
 
 ### Changed
@@ -87,6 +102,7 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 - Initial release.
 
+[1.5.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.2.0...v1.3.0

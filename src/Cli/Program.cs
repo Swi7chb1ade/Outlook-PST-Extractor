@@ -38,7 +38,7 @@ internal static class Program
             return 0;
         }
 
-        if (args.Length != 2)
+        if (!TryParse(args, out var paths, out var kinds))
         {
             PrintUsage();
             return ExitFailed;
@@ -48,8 +48,8 @@ internal static class Program
         string outputPath;
         try
         {
-            pstPath = Path.GetFullPath(args[0]);
-            outputPath = Path.GetFullPath(args[1]);
+            pstPath = Path.GetFullPath(paths[0]);
+            outputPath = Path.GetFullPath(paths[1]);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -91,22 +91,36 @@ internal static class Program
         ExportResult result;
         try
         {
-            result = PstExporter.Export(pstPath, outputPath, observer, cancellation.Token);
+            result = PstExporter.Export(pstPath, outputPath, kinds, observer, cancellation.Token);
             observer.EndProgress();
         }
         catch (Exception ex)
         {
             observer.EndProgress();
             Console.Error.WriteLine(ex is OperationCanceledException || cancellation.IsCancellationRequested
-                ? "Export cancelled. Emails already exported were kept."
+                ? "Export cancelled. Items already exported were kept."
                 : ex.GetBaseException().Message);
             return ExitFailed;
         }
 
-        Console.WriteLine($"Exported {result.Exported} mail item(s) to {outputPath}");
+        if (kinds.HasFlag(ItemKinds.Emails))
+        {
+            Console.WriteLine($"Exported {result.Emails} mail item(s) to {outputPath}");
+        }
+
+        if (kinds.HasFlag(ItemKinds.Contacts))
+        {
+            Console.WriteLine($"Exported {result.Contacts} contact(s) to {outputPath}");
+        }
+
+        if (kinds.HasFlag(ItemKinds.Calendar))
+        {
+            Console.WriteLine($"Exported {result.CalendarItems} calendar item(s) to {outputPath}");
+        }
+
         if (result.Skipped > 0)
         {
-            Console.WriteLine($"Skipped {result.Skipped} non-mail item(s).");
+            Console.WriteLine($"Skipped {result.Skipped} {(kinds == ItemKinds.Emails ? "non-mail" : "other")} item(s).");
         }
 
         if (result.Failed > 0)
@@ -118,6 +132,76 @@ internal static class Program
         return 0;
     }
 
+    // Only emails are exported unless asked, so scripts written for earlier versions get the same output.
+    private static bool TryParse(string[] args, out List<string> paths, out ItemKinds kinds)
+    {
+        paths = [];
+        kinds = ItemKinds.None;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (!string.Equals(args[i], "--include", StringComparison.OrdinalIgnoreCase))
+            {
+                paths.Add(args[i]);
+                continue;
+            }
+
+            // PowerShell 7 passes "emails, contacts" as separate arguments, each but the last ending in a comma.
+            var list = "";
+            do
+            {
+                list += ++i < args.Length ? args[i] : "";
+            }
+            while (i < args.Length && list.EndsWith(','));
+
+            if (!TryParseKinds(list, out var listed))
+            {
+                Console.Error.WriteLine("--include needs a list such as emails,contacts,calendar or all.");
+                return false;
+            }
+
+            kinds |= listed;
+        }
+
+        if (kinds == ItemKinds.None)
+        {
+            kinds = ItemKinds.Emails;
+        }
+
+        // Windows PowerShell turns "emails, contacts" into separate arguments with no commas.
+        if (paths.Count > 2)
+        {
+            Console.Error.WriteLine($"Unexpected argument: {paths[2]}. Put quotes around paths with spaces, and write the --include list without spaces, for example emails,contacts.");
+        }
+
+        return paths.Count == 2;
+    }
+
+    private static bool TryParseKinds(string list, out ItemKinds kinds)
+    {
+        kinds = ItemKinds.None;
+        foreach (var name in list.Split(',', StringSplitOptions.TrimEntries))
+        {
+            var kind = name.ToLowerInvariant() switch
+            {
+                "emails" => ItemKinds.Emails,
+                "contacts" => ItemKinds.Contacts,
+                "calendar" => ItemKinds.Calendar,
+                "all" => ItemKinds.All,
+                _ => ItemKinds.None
+            };
+
+            if (kind == ItemKinds.None)
+            {
+                return false;
+            }
+
+            kinds |= kind;
+        }
+
+        return true;
+    }
+
     private static bool HasHelpArgument(IEnumerable<string> args) =>
         args.Any(arg => string.Equals(arg, "--help", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(arg, "-h", StringComparison.OrdinalIgnoreCase) ||
@@ -126,10 +210,14 @@ internal static class Program
     private static void PrintUsage()
     {
         Console.WriteLine("Usage:");
-        Console.WriteLine("  PSTExporterApp.exe <path-to-pst> <output-folder>");
+        Console.WriteLine("  PSTExporterApp.exe <path-to-pst> <output-folder> [--include <list>]");
+        Console.WriteLine();
+        Console.WriteLine("  --include  What to export: emails, contacts, calendar or all.");
+        Console.WriteLine("             Separate several with commas. The default is emails.");
         Console.WriteLine();
         Console.WriteLine("Example:");
         Console.WriteLine(@"  PSTExporterApp.exe C:\Mail\archive.pst C:\Exports\archive");
+        Console.WriteLine(@"  PSTExporterApp.exe C:\Mail\archive.pst C:\Exports\archive --include emails,contacts,calendar");
         Console.WriteLine();
         Console.WriteLine("Requirements:");
         Console.WriteLine("  Microsoft Outlook must be installed on this machine.");

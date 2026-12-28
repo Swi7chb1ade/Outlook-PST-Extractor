@@ -2,7 +2,7 @@
 
 # 📧 Outlook PST Extractor
 
-**Turn an Outlook `.pst` file into individual `.msg` emails, with your folder structure intact.**
+**Turn an Outlook `.pst` file into separate email, contact and calendar files, with your folder structure intact.**
 
 [![Release](https://img.shields.io/github/v/release/Swi7chb1ade/OutlookPSTExtractor?style=for-the-badge&display_name=tag&label=release&color=2ea44f)](https://github.com/Swi7chb1ade/OutlookPSTExtractor/releases/latest)
 [![.NET 10 LTS](https://img.shields.io/badge/.NET-10_LTS-512BD4?style=for-the-badge)](https://dotnet.microsoft.com/download/dotnet/10.0)
@@ -28,8 +28,10 @@
 | 🪟 | **Simple app** | Choose a PST, choose a folder, export. Follows your Windows light or dark mode. |
 | 📊 | **Live progress** | Shows the percentage, items done and current folder while it exports. |
 | 📨 | **Every email exported** | Saves each email as its own Unicode `.msg` file, named after its subject. |
+| 👤 | **Contacts** | Saves each contact as a `.vcf` file. |
+| 📅 | **Calendar and invites** | Saves calendar items as `.ics` files, including repeating events, and meeting invites as `.msg`. |
 | 📁 | **Folders preserved** | Recreates the PST's folders and subfolders on disk. |
-| 🔢 | **Duplicate subjects** | Numbers emails that share a subject, so nothing is overwritten. |
+| 🔢 | **Duplicate names** | Numbers items that share a name, so nothing is overwritten. |
 | 🧹 | **Safe file names** | Replaces characters Windows doesn't allow and shortens long names. |
 | 🩹 | **Keeps going** | Reports and skips an email or folder it can't read, then carries on. |
 | 🔐 | **Password-protected PSTs** | Detects a password as soon as you choose the file. Outlook then asks for it, and the app never sees it. |
@@ -68,9 +70,10 @@ Both do exactly the same thing. If you're not sure, choose `standalone`.
 1. Open `OutlookPstExtractor.exe`.
 2. Choose your PST file, or drop it onto the window.
 3. Choose an output folder.
-4. Select **Export**.
+4. Choose what to export: emails, contacts, calendar and invites, or all of them.
+5. Select **Export**.
 
-If the PST has a password, Outlook asks for it when the export starts. You can cancel at any time; emails already exported are kept.
+If the PST has a password, Outlook asks for it when the export starts. You can cancel at any time; items already exported are kept.
 
 > [!TIP]
 > If the export seems stuck, Outlook may be asking for the PST's password. Look for the prompt behind your other windows.
@@ -84,6 +87,14 @@ For scripts, use `PSTExporterApp.exe` from the same folder:
 ```
 
 The output folder is created if it doesn't exist. Use `--help` to see the usage text.
+
+Only emails are exported unless you add `--include`:
+
+```powershell
+.\PSTExporterApp.exe "C:\Mail\archive.pst" "C:\Exports\archive" --include emails,contacts,calendar
+```
+
+`--include all` does the same.
 
 Press Ctrl+C to cancel. If PowerShell is piping or saving the output, it ends the program at once, so the PST may stay open in Outlook and you can close it there yourself.
 
@@ -112,8 +123,12 @@ C:\Exports\archive
     │   ├── Quarterly Update (1).msg
     │   └── Projects
     │       └── Kick-off notes.msg
-    └── Sent Items
-        └── Re_ Budget.msg
+    ├── Sent Items
+    │   └── Re_ Budget.msg
+    ├── Calendar
+    │   └── 2026-03-09 Project kick-off.ics
+    └── Contacts
+        └── Ann Lee.vcf
 ```
 
 | In the PST | On disk |
@@ -122,7 +137,13 @@ C:\Exports\archive
 | **Emails** | One `.msg` file each |
 | **Emails with the same subject** | `Subject.msg`, `Subject (1).msg`, `Subject (2).msg` |
 | **Emails with no subject** | `No Subject.msg` |
-| **Calendar items, contacts, tasks and other items** | Skipped and counted in the summary |
+| **Contacts** | One `.vcf` file each, named after the person or company |
+| **Contact groups** | One `.msg` file each, as `.vcf` has no widely supported way to hold a group |
+| **Calendar items** | One `.ics` file each, named with the start date and subject |
+| **Repeating events** | One `.ics` file for the whole series |
+| **Contacts and calendar items with attachments** | A `.msg` copy as well, if `.vcf` or `.ics` can't hold the attachment |
+| **Meeting invites, replies, cancellations and sharing invites** | One `.msg` file each |
+| **Tasks, notes, delivery reports and other items** | Skipped and counted in the summary |
 
 ---
 

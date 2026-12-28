@@ -47,6 +47,20 @@ public partial class MainWindow : Window, IExportObserver
         }
     }
 
+    private void OnKindsChanged(object sender, RoutedEventArgs e)
+    {
+        // The boxes start ticked, which raises this while the window is still being built.
+        if (IsInitialized)
+        {
+            SelectionChanged();
+        }
+    }
+
+    private ItemKinds SelectedKinds() =>
+        (EmailsBox.IsChecked == true ? ItemKinds.Emails : ItemKinds.None) |
+        (ContactsBox.IsChecked == true ? ItemKinds.Contacts : ItemKinds.None) |
+        (CalendarBox.IsChecked == true ? ItemKinds.Calendar : ItemKinds.None);
+
     private void OnDragOver(object sender, DragEventArgs e)
     {
         e.Effects = !IsExporting && DroppedPst(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
@@ -94,7 +108,7 @@ public partial class MainWindow : Window, IExportObserver
 
     private void SelectionChanged()
     {
-        ExportButton.IsEnabled = PstBox.Text.Length > 0 && OutputBox.Text.Length > 0;
+        ExportButton.IsEnabled = PstBox.Text.Length > 0 && OutputBox.Text.Length > 0 && SelectedKinds() != ItemKinds.None;
         StatusPanel.Visibility = Visibility.Collapsed;
     }
 
@@ -102,6 +116,7 @@ public partial class MainWindow : Window, IExportObserver
     {
         var pstPath = PstBox.Text;
         var outputPath = OutputBox.Text;
+        var kinds = SelectedKinds();
         var mayPrompt = PasswordNotice.Visibility == Visibility.Visible;
 
         _exported = 0;
@@ -116,20 +131,20 @@ public partial class MainWindow : Window, IExportObserver
 
         try
         {
-            var result = await RunOnStaThread(() => PstExporter.Export(pstPath, outputPath, this, _export.Token));
-            var skipped = result.Skipped > 0 ? $"{Count(result.Skipped, "non-email item")} skipped." : "";
+            var result = await RunOnStaThread(() => PstExporter.Export(pstPath, outputPath, kinds, this, _export.Token));
+            var skipped = result.Skipped > 0 ? $"{Count(result.Skipped, "other item")} skipped." : "";
             if (result.Failed > 0)
             {
-                ShowStatus($"{Count(result.Exported, "email")} exported, {result.Failed:N0} failed", skipped);
+                ShowStatus($"{Describe(result, kinds)} exported, {result.Failed:N0} failed", skipped);
             }
             else
             {
-                ShowStatus($"{Count(result.Exported, "email")} exported", skipped);
+                ShowStatus($"{Describe(result, kinds)} exported", skipped);
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException || _export.IsCancellationRequested)
         {
-            ShowStatus("Export cancelled", $"{Count(_exported, "email")} exported before you cancelled.");
+            ShowStatus("Export cancelled", $"{Count(_exported, "item")} exported before you cancelled.");
         }
         catch (Exception ex)
         {
@@ -191,7 +206,7 @@ public partial class MainWindow : Window, IExportObserver
         StopWatchingForPrompt();
         if (_export is { IsCancellationRequested: false })
         {
-            ShowStatus("Counting emails…", "");
+            ShowStatus("Counting items…", "");
         }
     });
 
@@ -270,6 +285,28 @@ public partial class MainWindow : Window, IExportObserver
         StatusTitle.Text = title;
         StatusDetail.Text = detail;
         StatusDetail.Visibility = detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // For example "5 emails, 2 contacts and 1 calendar item".
+    private static string Describe(ExportResult result, ItemKinds kinds)
+    {
+        var parts = new List<string>();
+        if (kinds.HasFlag(ItemKinds.Emails))
+        {
+            parts.Add(Count(result.Emails, "email"));
+        }
+
+        if (kinds.HasFlag(ItemKinds.Contacts))
+        {
+            parts.Add(Count(result.Contacts, "contact"));
+        }
+
+        if (kinds.HasFlag(ItemKinds.Calendar))
+        {
+            parts.Add(Count(result.CalendarItems, "calendar item"));
+        }
+
+        return parts.Count == 1 ? parts[0] : $"{string.Join(", ", parts[..^1])} and {parts[^1]}";
     }
 
     private static string Count(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";

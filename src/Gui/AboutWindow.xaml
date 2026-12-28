@@ -13,7 +13,7 @@
                RenderOptions.BitmapScalingMode="HighQuality" />
         <TextBlock Text="Outlook PST Extractor" FontSize="20" FontWeight="SemiBold" Margin="0,14,0,0" />
         <TextBlock x:Name="VersionText" Margin="0,2,0,0" Opacity="0.7" />
-        <TextBlock Text="Exports the emails in an Outlook PST to individual .msg files."
+        <TextBlock Text="Exports emails, contacts and calendar items from an Outlook PST to individual files."
                    Margin="0,14,0,0" TextWrapping="Wrap" />
 
         <StackPanel Margin="0,16,0,0">

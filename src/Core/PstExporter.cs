@@ -1,11 +1,39 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace PstExtractor.Core;
 
-public sealed record ExportResult(int Exported, int Skipped, int Failed);
+/// <summary>What to export. Everything else in the PST is skipped and counted.</summary>
+[Flags]
+public enum ItemKinds
+{
+    None = 0,
+
+    /// <summary>Emails, saved as .msg.</summary>
+    Emails = 1,
+
+    /// <summary>
+    /// Contacts, saved as .vcf, and contact groups, saved as .msg. A contact with attached files
+    /// also gets a .msg copy, because .vcf cannot hold them.
+    /// </summary>
+    Contacts = 2,
+
+    /// <summary>
+    /// Calendar items, saved as .ics, and meeting and sharing invites, saved as .msg. A calendar item
+    /// with an attached email or other embedded item also gets a .msg copy, because .ics cannot hold it.
+    /// </summary>
+    Calendar = 4,
+
+    All = Emails | Contacts | Calendar
+}
+
+public sealed record ExportResult(int Emails, int Contacts, int CalendarItems, int Skipped, int Failed)
+{
+    public int Exported => Emails + Contacts + CalendarItems;
+}
 
 /// <param name="Folder">The folder being exported.</param>
-/// <param name="Exported">Emails saved so far.</param>
+/// <param name="Exported">Items saved so far.</param>
 /// <param name="Processed">Items handled so far, including skipped and failed ones.</param>
 /// <param name="Total">Items in the whole PST.</param>
 public sealed record ExportProgress(string Folder, int Exported, int Processed, int Total);
@@ -23,18 +51,15 @@ public interface IExportObserver
     void StoreNotClosed(string message);
 }
 
-/// <summary>Exports the mail items in a PST to .msg files through Outlook.</summary>
+/// <summary>Exports the items in a PST to separate files through Outlook.</summary>
 public static class PstExporter
 {
-    private const string DefaultSubject = "No Subject";
-    private const int OlObjectClassMail = 43;
-    private const int OlSaveAsTypeMsgUnicode = 9;
     private const int ServerExecutionFailed = unchecked((int)0x80080005);
     private static readonly TimeSpan BusyTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CleanupBusyTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Runs the export. Call this from an STA thread.</summary>
-    public static ExportResult Export(string pstPath, string outputPath, IExportObserver observer, CancellationToken cancellationToken = default)
+    public static ExportResult Export(string pstPath, string outputPath, ItemKinds kinds, IExportObserver observer, CancellationToken cancellationToken = default)
     {
         // Outlook would create a new, empty PST if the file did not exist.
         if (!File.Exists(pstPath))
@@ -57,7 +82,7 @@ public static class PstExporter
             session = new OutlookCom(BusyTimeout, cancellationToken).Get(application, "Session")
                 ?? throw new InvalidOperationException("Unable to access the Outlook MAPI session.");
 
-            return ExportStore(session, pstPath, outputPath, observer, cancellationToken);
+            return ExportStore(session, pstPath, outputPath, kinds, observer, cancellationToken);
         }
         finally
         {
@@ -79,7 +104,7 @@ public static class PstExporter
         }
     }
 
-    private static ExportResult ExportStore(object session, string pstPath, string outputPath, IExportObserver observer, CancellationToken cancellationToken)
+    private static ExportResult ExportStore(object session, string pstPath, string outputPath, ItemKinds kinds, IExportObserver observer, CancellationToken cancellationToken)
     {
         var com = new OutlookCom(BusyTimeout, cancellationToken);
         object? store = null;
@@ -105,9 +130,9 @@ public static class PstExporter
 
             observer.StoreOpened();
 
-            var exporter = new MailExporter(com, observer, cancellationToken);
+            var exporter = new FolderExporter(com, kinds, observer, cancellationToken);
             exporter.Export(rootFolder, outputPath);
-            return new ExportResult(exporter.ExportedCount, exporter.SkippedItemCount, exporter.FailedCount);
+            return exporter.Result;
         }
         finally
         {
@@ -260,8 +285,31 @@ public static class PstExporter
         return null;
     }
 
-    private sealed class MailExporter(OutlookCom com, IExportObserver observer, CancellationToken cancellationToken)
+    private sealed class FolderExporter(OutlookCom com, ItemKinds kinds, IExportObserver observer, CancellationToken cancellationToken)
     {
+        // Outlook item classes (OlObjectClass).
+        private const int AppointmentClass = 26;
+        private const int ContactClass = 40;
+        private const int MailClass = 43;
+        private const int MeetingRequestClass = 53;
+        private const int MeetingCancellationClass = 54;
+        private const int MeetingDeclinedClass = 55;
+        private const int MeetingAcceptedClass = 56;
+        private const int MeetingTentativeClass = 57;
+        private const int ContactGroupClass = 69;
+        private const int SharingClass = 104;
+        private const int MeetingForwardedClass = 181;
+
+        // Outlook file formats (OlSaveAsType).
+        private const int VCardFormat = 6;
+        private const int ICalendarFormat = 8;
+        private const int UnicodeMsgFormat = 9;
+
+        private const int AttachedByValue = 1; // OlAttachmentType: an ordinary file
+        private const string ContactPictureName = "ContactPicture.jpg";
+        private const string NoSubject = "No Subject";
+        private const string NoName = "No Name";
+
         private const int MaxNameLength = 120;
         private const int MinNameLength = 20;
         private const int MaxOutlookPathLength = 259;
@@ -280,11 +328,13 @@ public static class PstExporter
         private int _processed;
         private int _total;
 
-        public int ExportedCount { get; private set; }
+        private int _emails;
+        private int _contacts;
+        private int _calendarItems;
+        private int _skipped;
+        private int _failed;
 
-        public int SkippedItemCount { get; private set; }
-
-        public int FailedCount { get; private set; }
+        public ExportResult Result => new(_emails, _contacts, _calendarItems, _skipped, _failed);
 
         public void Export(object rootFolder, string outputPath)
         {
@@ -337,7 +387,7 @@ public static class PstExporter
         }
 
         private void ReportProgress(string folder) =>
-            observer.Progress(new ExportProgress(folder, ExportedCount, _processed, Math.Max(_total, _processed)));
+            observer.Progress(new ExportProgress(folder, Result.Exported, _processed, Math.Max(_total, _processed)));
 
         private void ExportFolder(object folder, string parentOutputPath)
         {
@@ -349,6 +399,19 @@ public static class PstExporter
 
             TryExport(() => ExportItems(folder, currentOutputPath), $"items in {currentOutputPath}");
             TryExport(() => ExportSubfolders(folder, currentOutputPath), $"subfolders of {currentOutputPath}");
+
+            // Most folders hold only emails, so do not leave them behind empty when emails are not wanted.
+            if (!kinds.HasFlag(ItemKinds.Emails) && !Directory.EnumerateFileSystemEntries(currentOutputPath).Any())
+            {
+                try
+                {
+                    Directory.Delete(currentOutputPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Harmless: an empty folder is left behind.
+                }
+            }
         }
 
         private void TryExport(Action export, string description)
@@ -359,7 +422,7 @@ public static class PstExporter
             }
             catch (Exception ex) when (ex is not OperationCanceledException && !OutlookCom.IsUnavailable(ex))
             {
-                FailedCount++;
+                _failed++;
                 observer.Error($"Failed to export {description}: {ex.GetBaseException().Message}");
             }
         }
@@ -386,8 +449,8 @@ public static class PstExporter
                 var countAfter = com.GetInt(items!, "Count");
                 if (countAfter != count || LastItemId(items!, countAfter) != lastId)
                 {
-                    FailedCount++;
-                    observer.Error($"{outputPath} changed in Outlook during the export, so some emails may be missing. Export the PST again.");
+                    _failed++;
+                    observer.Error($"{outputPath} changed in Outlook during the export, so some items may be missing. Export the PST again.");
                 }
             }
             finally
@@ -422,13 +485,49 @@ public static class PstExporter
             try
             {
                 item = com.Get(items, "Item", index);
-                if (item is not null && com.GetInt(item, "Class") == OlObjectClassMail)
+                switch (item is null ? 0 : com.GetInt(item, "Class"))
                 {
-                    ExportMailItem(item, outputPath);
-                }
-                else
-                {
-                    SkippedItemCount++;
+                    case MailClass when kinds.HasFlag(ItemKinds.Emails):
+                        Save(item!, outputPath, Text(item!, "Subject"), NoSubject, ".msg", UnicodeMsgFormat);
+                        _emails++;
+                        break;
+
+                    case ContactClass when kinds.HasFlag(ItemKinds.Contacts):
+                        Save(item!, outputPath, ContactName(item!), NoName, ".vcf", VCardFormat);
+                        if (HasAttachment(item!, file => !IsContactPicture(file)))
+                        {
+                            Save(item!, outputPath, ContactName(item!), NoName, ".msg", UnicodeMsgFormat);
+                        }
+
+                        _contacts++;
+                        break;
+
+                    // vCard has no widely supported way to hold a group.
+                    case ContactGroupClass when kinds.HasFlag(ItemKinds.Contacts):
+                        Save(item!, outputPath, Text(item!, "DLName"), NoName, ".msg", UnicodeMsgFormat);
+                        _contacts++;
+                        break;
+
+                    case AppointmentClass when kinds.HasFlag(ItemKinds.Calendar):
+                        Save(item!, outputPath, AppointmentName(item!), NoSubject, ".ics", ICalendarFormat);
+                        if (HasAttachment(item!, file => com.GetInt(file, "Type") != AttachedByValue))
+                        {
+                            Save(item!, outputPath, AppointmentName(item!), NoSubject, ".msg", UnicodeMsgFormat);
+                        }
+
+                        _calendarItems++;
+                        break;
+
+                    // These arrive as messages, and .msg keeps the sender and any note.
+                    case MeetingRequestClass or MeetingCancellationClass or MeetingDeclinedClass or MeetingAcceptedClass
+                        or MeetingTentativeClass or MeetingForwardedClass or SharingClass when kinds.HasFlag(ItemKinds.Calendar):
+                        Save(item!, outputPath, Text(item!, "Subject"), NoSubject, ".msg", UnicodeMsgFormat);
+                        _calendarItems++;
+                        break;
+
+                    default:
+                        _skipped++;
+                        break;
                 }
             }
             finally
@@ -475,20 +574,71 @@ public static class PstExporter
             }
         }
 
-        private void ExportMailItem(object mailItem, string outputPath)
+        private bool HasAttachment(object item, Func<object, bool> isMatch)
         {
-            var subject = com.Get(mailItem, "Subject") as string;
-            var baseFileName = SanitizeName(string.IsNullOrWhiteSpace(subject) ? DefaultSubject : subject);
-            var filePath = GetUniquePath(outputPath, baseFileName, ".msg");
+            object? attachments = null;
+            try
+            {
+                attachments = com.Get(item, "Attachments");
+                var count = attachments is null ? 0 : com.GetInt(attachments, "Count");
+                for (var i = 1; i <= count; i++)
+                {
+                    object? attachment = null;
+                    try
+                    {
+                        attachment = com.Get(attachments!, "Item", i);
+                        if (attachment is not null && isMatch(attachment))
+                        {
+                            return true;
+                        }
+                    }
+                    finally
+                    {
+                        OutlookCom.Release(attachment);
+                    }
+                }
+
+                return false;
+            }
+            finally
+            {
+                OutlookCom.Release(attachments);
+            }
+        }
+
+        // Outlook keeps a contact's photo as an attachment, and .vcf does include that. FileName can
+        // only be read for ordinary files.
+        private bool IsContactPicture(object attachment) =>
+            com.GetInt(attachment, "Type") == AttachedByValue &&
+            string.Equals(Text(attachment, "FileName"), ContactPictureName, StringComparison.OrdinalIgnoreCase);
+
+        private string? Text(object item, string property) =>
+            com.Get(item, property) is string value && !string.IsNullOrWhiteSpace(value) ? value : null;
+
+        private string? ContactName(object contact) =>
+            Text(contact, "FullName") ?? Text(contact, "CompanyName") ?? Text(contact, "FileAs");
+
+        // Starts with the date, so a calendar folder sorts in order.
+        private string AppointmentName(object appointment)
+        {
+            var subject = Text(appointment, "Subject") ?? NoSubject;
+            return com.Get(appointment, "Start") is DateTime start
+                ? string.Create(CultureInfo.InvariantCulture, $"{start:yyyy-MM-dd} {subject}")
+                : subject;
+        }
+
+        private void Save(object item, string outputPath, string? name, string nameIfBlank, string extension, int format)
+        {
+            var filePath = GetUniquePath(outputPath, SanitizeName(name, nameIfBlank), extension);
 
             // Outlook cannot save to long paths, but .NET can move a file to one.
             var savePath = filePath.Length <= MaxOutlookPathLength
                 ? filePath
-                : Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.msg");
+                : Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}{extension}");
 
             try
             {
-                com.Call(mailItem, "SaveAs", savePath, OlSaveAsTypeMsgUnicode);
+                com.Call(item, "SaveAs", savePath, format);
                 if (savePath != filePath)
                 {
                     File.Move(savePath, filePath);
@@ -499,8 +649,6 @@ public static class PstExporter
                 DeletePartialFile(savePath);
                 throw;
             }
-
-            ExportedCount++;
         }
 
         private void DeletePartialFile(string path)
@@ -517,7 +665,7 @@ public static class PstExporter
 
         private static string CreateFolderPath(string parentOutputPath, string folderName)
         {
-            var safeFolderName = SanitizeName(string.IsNullOrWhiteSpace(folderName) ? "Root" : folderName);
+            var safeFolderName = SanitizeName(folderName, "Root");
             var folderPath = GetUniqueDirectoryPath(parentOutputPath, safeFolderName);
             Directory.CreateDirectory(folderPath);
             return folderPath;
@@ -543,7 +691,7 @@ public static class PstExporter
 
         private string GetUniquePath(string directoryPath, string baseName, string extension)
         {
-            var key = Path.Combine(directoryPath, baseName);
+            var key = Path.Combine(directoryPath, baseName + extension);
             for (var index = _nextNumber.GetValueOrDefault(key); ; index++)
             {
                 var suffix = index == 0 ? extension : $" ({index}){extension}";
@@ -576,9 +724,9 @@ public static class PstExporter
             return value[..length].TrimEnd('.', ' ');
         }
 
-        private static string SanitizeName(string value)
+        private static string SanitizeName(string? value, string nameIfBlank)
         {
-            var sanitizedChars = value
+            var sanitizedChars = (value ?? "")
                 .Select(ch => InvalidNameChars.Contains(ch) ? '_' : ch)
                 .ToArray();
 
@@ -586,7 +734,7 @@ public static class PstExporter
 
             if (string.IsNullOrWhiteSpace(sanitized))
             {
-                return DefaultSubject;
+                return nameIfBlank;
             }
 
             if (ReservedNames.Contains(sanitized))
