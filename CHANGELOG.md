@@ -2,6 +2,12 @@
 
 Each release on GitHub uses the matching section below as its release notes.
 
+## [1.3.0] - 2026-12-28
+
+### Added
+
+- An About window, opened from the info button in the top-right corner. It shows the version and links to GitHub, the change notes, problem reports and the licence.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added
@@ -52,6 +58,7 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 - Initial release.
 
+[1.3.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/compare/Release...v1.1.0
 [1.0.0]: https://github.com/Swi7chb1ade/Outlook-PST-Extractor/releases/tag/Release

@@ -22,6 +22,8 @@ public partial class MainWindow : Window, IExportObserver
 
     private bool IsExporting => _export is not null;
 
+    private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
+
     private void OnBrowsePst(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = "Choose a PST file", Filter = "Outlook data file (*.pst)|*.pst" };

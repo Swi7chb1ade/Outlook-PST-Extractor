@@ -12,7 +12,12 @@
         Drop="OnDrop"
         Closing="OnClosing">
     <StackPanel Margin="28,20,28,28">
-        <TextBlock Text="Export emails from a PST" FontSize="24" FontWeight="SemiBold" />
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Content="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                    Width="36" Height="36" Margin="0,0,-10,0" Padding="0" Background="Transparent" BorderThickness="0"
+                    ToolTip="About" AutomationProperties.Name="About" Click="OnAbout" />
+            <TextBlock Text="Export emails from a PST" FontSize="24" FontWeight="SemiBold" />
+        </DockPanel>
         <TextBlock Text="Each email is saved as a .msg file, in the same folders."
                    Margin="0,4,0,24" Opacity="0.7" />
 
