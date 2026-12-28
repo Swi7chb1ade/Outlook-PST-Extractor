@@ -19,6 +19,7 @@ public partial class MainWindow : Window, IExportObserver
     private OutlookPromptWatcher? _promptWatcher;
     private int _exported;
     private bool _closeWhenDone;
+    private bool _mayPrompt;
     private bool _opening;
     private bool _storeNotClosed;
 
@@ -76,23 +77,32 @@ public partial class MainWindow : Window, IExportObserver
         }
     }
 
+    // Does not check that the file exists: this runs on the UI thread, and a network drive can be slow to answer.
     private static string? DroppedPst(DragEventArgs e) =>
         e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files &&
-        string.Equals(Path.GetExtension(files[0]), ".pst", StringComparison.OrdinalIgnoreCase) &&
-        File.Exists(files[0])
+        string.Equals(Path.GetExtension(files[0]), ".pst", StringComparison.OrdinalIgnoreCase)
             ? files[0]
             : null;
 
-    private void SelectPst(string path)
+    private async void SelectPst(string path)
     {
         ShowPath(PstBox, PstHint, path);
+        PasswordNotice.Visibility = Visibility.Collapsed;
+        _mayPrompt = true; // Until the check says otherwise.
+        SelectionChanged();
 
-        var state = PstPassword.Detect(path);
+        // The PST may be on a slow network drive.
+        var state = await Task.Run(() => PstPassword.Detect(path));
+        if (PstBox.Text != path)
+        {
+            return; // Another PST was chosen meanwhile.
+        }
+
         PasswordText.Text = state == PasswordState.Protected
             ? "This PST has a password. Outlook will ask for it when the export starts."
             : "Couldn't check this PST for a password. If it has one, Outlook will ask for it.";
         PasswordNotice.Visibility = state == PasswordState.None ? Visibility.Collapsed : Visibility.Visible;
-        SelectionChanged();
+        _mayPrompt = state != PasswordState.None;
     }
 
     private static void ShowPath(TextBox box, UIElement hint, string path)
@@ -117,7 +127,7 @@ public partial class MainWindow : Window, IExportObserver
         var pstPath = PstBox.Text;
         var outputPath = OutputBox.Text;
         var kinds = SelectedKinds();
-        var mayPrompt = PasswordNotice.Visibility == Visibility.Visible;
+        var mayPrompt = _mayPrompt;
 
         _exported = 0;
         _errors.Clear();

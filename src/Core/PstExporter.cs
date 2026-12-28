@@ -110,6 +110,7 @@ public static class PstExporter
         object? store = null;
         object? rootFolder = null;
         List<string?>? idsBeforeAdding = null;
+        string? addedId = null;
 
         try
         {
@@ -121,8 +122,14 @@ public static class PstExporter
                 idsBeforeAdding = ids;
 
                 store = FindStore(com, session, candidate => HasPath(com, candidate, pstPath))
-                    ?? FindAddedStore(com, session, pstPath, ids)
+                    ?? FindAddedStore(com, session, pstPath, ids, allowGuess: true)
                     ?? throw new InvalidOperationException($"Unable to find the PST in Outlook. If it is already open there, close it and try again: {pstPath}");
+
+                addedId = StoreId(com, store);
+                if (addedId is not null && (ids.Contains(addedId) || (ids.Contains(null) && StoreIds(com, session).Count <= ids.Count)))
+                {
+                    idsBeforeAdding = null; // It was already open, so it stays open.
+                }
             }
 
             rootFolder = com.Call(store, "GetRootFolder")
@@ -141,14 +148,14 @@ public static class PstExporter
 
             if (idsBeforeAdding is not null)
             {
-                CloseAddedStore(session, pstPath, idsBeforeAdding, observer);
+                CloseAddedStore(session, pstPath, idsBeforeAdding, addedId, store is not null, observer);
             }
         }
     }
 
     // Only a PST that this app opened is removed from Outlook. This runs however the export
     // ended, so it finds the store again and ignores cancellation.
-    private static void CloseAddedStore(object session, string pstPath, List<string?> idsBefore, IExportObserver observer)
+    private static void CloseAddedStore(object session, string pstPath, List<string?> idsBefore, string? addedId, bool wasFound, IExportObserver observer)
     {
         var com = new OutlookCom(CleanupBusyTimeout, CancellationToken.None);
         object? store = null;
@@ -156,10 +163,21 @@ public static class PstExporter
 
         try
         {
-            store = FindAddedStore(com, session, pstPath, idsBefore);
+            // Stores can come and go during the export, so close exactly the one that was found.
+            // Only guess if opening the PST was interrupted before it was found.
+            if (addedId is not null)
+            {
+                store = FindStore(com, session, candidate => com.Get(candidate, "StoreID") as string == addedId);
+            }
+
+            store ??= FindAddedStore(com, session, pstPath, idsBefore, allowGuess: !wasFound);
             if (store is null)
             {
-                if (StoreIds(com, session).Count > idsBefore.Count)
+                var ids = StoreIds(com, session);
+                var mayBeOpen = addedId is null
+                    ? ids.Count > idsBefore.Count || (!idsBefore.Contains(null) && ids.Except(idsBefore).Any())
+                    : ids.Count(id => id is null) > idsBefore.Count(id => id is null);
+                if (mayBeOpen)
                 {
                     observer.StoreNotClosed("The PST may still be open in Outlook. You can close it there yourself.");
                 }
@@ -187,12 +205,13 @@ public static class PstExporter
         string.Equals(Path.GetFullPath(path), Path.GetFullPath(pstPath), StringComparison.OrdinalIgnoreCase);
 
     // Finds the store that AddStore created, or null if none was created or it is not certain which.
-    private static object? FindAddedStore(OutlookCom com, object session, string pstPath, List<string?> idsBefore)
+    private static object? FindAddedStore(OutlookCom com, object session, string pstPath, List<string?> idsBefore, bool allowGuess)
     {
         var idsAfter = StoreIds(com, session);
-        if (idsAfter.Count <= idsBefore.Count)
+        var hasMoreStores = idsAfter.Count > idsBefore.Count;
+        if (idsBefore.Contains(null) && !hasMoreStores)
         {
-            return null;
+            return null; // The PST may be the store that could not be identified, so already open.
         }
 
         var byPath = FindStore(com, session, candidate =>
@@ -204,12 +223,24 @@ public static class PstExporter
 
         // Outlook can report another form of the path, such as a network path for a mapped drive.
         // The only new store is then the PST, as long as every store could be identified.
-        if (idsBefore.Contains(null) || idsAfter.Contains(null) || idsAfter.Except(idsBefore).ToList() is not [{ } newId])
+        if (!allowGuess || !hasMoreStores || idsBefore.Contains(null) || idsAfter.Contains(null) || idsAfter.Except(idsBefore).ToList() is not [{ } newId])
         {
             return null;
         }
 
         return FindStore(com, session, candidate => com.Get(candidate, "StoreID") as string == newId);
+    }
+
+    private static string? StoreId(OutlookCom com, object store)
+    {
+        try
+        {
+            return com.Get(store, "StoreID") as string;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !OutlookCom.IsUnavailable(ex))
+        {
+            return null;
+        }
     }
 
     // One entry per store. A null marks a store whose ID could not be read.
@@ -313,6 +344,7 @@ public static class PstExporter
         private const int MaxNameLength = 120;
         private const int MinNameLength = 20;
         private const int MaxOutlookPathLength = 259;
+        private const string LongestNumber = " (999999)"; // Room kept for the number after a repeated name
 
         private static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
 
@@ -691,26 +723,30 @@ public static class PstExporter
 
         private string GetUniquePath(string directoryPath, string baseName, string extension)
         {
-            var key = Path.Combine(directoryPath, baseName + extension);
-            for (var index = _nextNumber.GetValueOrDefault(key); ; index++)
+            // Shorten the name where that keeps the full path within Outlook's limit.
+            var availableLength = MaxOutlookPathLength - directoryPath.Length - 1 - extension.Length;
+            var candidate = Path.Combine(directoryPath, ShortenToFit(baseName, availableLength) + extension);
+            if (!Path.Exists(candidate))
             {
-                var suffix = index == 0 ? extension : $" ({index}){extension}";
+                return candidate;
+            }
 
-                // Shorten the name where that keeps the full path within Outlook's limit.
-                var availableLength = MaxOutlookPathLength - directoryPath.Length - 1 - suffix.Length;
-                var name = Shorten(baseName, Math.Clamp(availableLength, MinNameLength, MaxNameLength));
-                var candidate = Path.Combine(directoryPath, $"{name}{suffix}");
+            // Different names can be the same once shortened, so they share one name and one count.
+            var name = ShortenToFit(baseName, availableLength - LongestNumber.Length);
+            var key = Path.Combine(directoryPath, name + extension);
+            for (var index = _nextNumber.GetValueOrDefault(key, 1); ; index++)
+            {
+                candidate = Path.Combine(directoryPath, $"{name} ({index}){extension}");
                 if (!Path.Exists(candidate))
                 {
-                    if (index > 0)
-                    {
-                        _nextNumber[key] = index;
-                    }
-
+                    _nextNumber[key] = index;
                     return candidate;
                 }
             }
         }
+
+        private static string ShortenToFit(string value, int availableLength) =>
+            Shorten(value, Math.Clamp(availableLength, MinNameLength, MaxNameLength));
 
         private static string Shorten(string value, int maxLength)
         {
@@ -737,12 +773,11 @@ public static class PstExporter
                 return nameIfBlank;
             }
 
-            if (ReservedNames.Contains(sanitized))
-            {
-                sanitized = $"{sanitized}_";
-            }
+            sanitized = Shorten(sanitized, MaxNameLength);
 
-            return Shorten(sanitized, MaxNameLength);
+            // Some Windows versions also reserve these names when a dot and more text follow, as in "NUL.txt".
+            var stem = sanitized.Split('.')[0].TrimEnd(' ');
+            return ReservedNames.Contains(stem) ? $"{stem}_{sanitized[stem.Length..]}" : sanitized;
         }
     }
 }

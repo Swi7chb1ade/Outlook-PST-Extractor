@@ -2,6 +2,16 @@
 
 Each release on GitHub uses the matching section below as its release notes.
 
+## [1.5.1] - 2026-12-28
+
+### Fixed
+
+- The exported PST is now closed in Outlook even if you close another PST or remove an account there during the export. Before, it could stay open without telling you.
+- If you close the exported PST and open a different one during the export, the app no longer closes the wrong one in Outlook.
+- The window no longer freezes when you choose or drag in a PST from a slow or unreachable network drive.
+- Exporting thousands of emails whose long subjects start the same way is much faster in deeply nested folders.
+- Emails and folders with names that some Windows versions reserve, such as `NUL.txt` or `Con. notes`, now get an underscore, for example `NUL_.txt`.
+
 ## [1.5.0] - 2026-12-28
 
 ### Added
@@ -102,6 +112,7 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 - Initial release.
 
+[1.5.1]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.3.0...v1.4.0
