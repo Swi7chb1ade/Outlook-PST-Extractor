@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using PstExtractor.Core;
 
@@ -12,20 +14,76 @@ namespace PstExtractor.Gui;
 
 public partial class MainWindow : Window, IExportObserver
 {
+    private const int MaxErrorsShown = 500;
+    private const string CloseDialogs = "Close any open Outlook dialog or password window.";
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan SlowOutlook = TimeSpan.FromSeconds(10);
+    private readonly DispatcherTimer _waitTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Stopwatch _sinceProgress = new();
     private readonly List<string> _errors = [];
     private CancellationTokenSource? _export;
     private OutlookPromptWatcher? _promptWatcher;
+    private string _exportedTo = "";
+    private long _buttonsSwapped;
+    private long _lastActivity;
     private int _exported;
     private bool _closeWhenDone;
     private bool _mayPrompt;
     private bool _opening;
     private bool _storeNotClosed;
+    private bool _waiting;
 
-    public MainWindow() => InitializeComponent();
+    public MainWindow()
+    {
+        InitializeComponent();
+        _waitTimer.Tick += (_, _) => HintIfOutlookIsSlow();
+    }
 
     private bool IsExporting => _export is not null;
+
+    // Export and Cancel take each other's place, so the second click of a double-click lands on the other one.
+    private bool ButtonsJustSwapped => Stopwatch.GetElapsedTime(_buttonsSwapped).TotalMilliseconds < GetDoubleClickTime();
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        FitToScreen(mayMove: true);
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        FitToScreen(mayMove: sizeInfo.NewSize.Height > sizeInfo.PreviousSize.Height);
+    }
+
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        FitToScreen(mayMove: false);
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+
+        // The window may have grown while it was minimised. Wait for its restored size and position.
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => FitToScreen(mayMove: true));
+    }
+
+    // The window grows downwards to show results, which could otherwise end up below a small screen.
+    private void FitToScreen(bool mayMove)
+    {
+        if (WindowState != WindowState.Normal || WorkArea.Of(this) is not { } area)
+        {
+            return;
+        }
+
+        MaxHeight = area.Height;
+        if (mayMove && Top + ActualHeight > area.Bottom)
+        {
+            Top = Math.Max(area.Top, area.Bottom - ActualHeight);
+        }
+    }
 
     private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
 
@@ -86,6 +144,11 @@ public partial class MainWindow : Window, IExportObserver
 
     private async void SelectPst(string path)
     {
+        if (path != PstBox.Text)
+        {
+            StatusPanel.Visibility = Visibility.Collapsed; // The last result was for another PST.
+        }
+
         ShowPath(PstBox, PstHint, path);
         PasswordNotice.Visibility = Visibility.Collapsed;
         _mayPrompt = true; // Until the check says otherwise.
@@ -116,20 +179,23 @@ public partial class MainWindow : Window, IExportObserver
         box.ScrollToHorizontalOffset(double.MaxValue);
     }
 
-    private void SelectionChanged()
-    {
-        ExportButton.IsEnabled = PstBox.Text.Length > 0 && OutputBox.Text.Length > 0 && SelectedKinds() != ItemKinds.None;
-        StatusPanel.Visibility = Visibility.Collapsed;
-    }
+    private void SelectionChanged() =>
+        ExportButton.IsEnabled = !IsExporting && PstBox.Text.Length > 0 && OutputBox.Text.Length > 0 && SelectedKinds() != ItemKinds.None;
 
     private async void OnExport(object sender, RoutedEventArgs e)
     {
+        if (IsExporting || ButtonsJustSwapped)
+        {
+            return;
+        }
+
         var pstPath = PstBox.Text;
         var outputPath = OutputBox.Text;
         var kinds = SelectedKinds();
         var mayPrompt = _mayPrompt;
 
         _exported = 0;
+        _exportedTo = outputPath;
         _errors.Clear();
         _export = new CancellationTokenSource();
         _opening = true;
@@ -137,7 +203,9 @@ public partial class MainWindow : Window, IExportObserver
         SetExporting(true);
         ShowStatus("Opening the PST in Outlook…", mayPrompt ? "Enter the password in the Outlook window if it asks." : "");
         _promptWatcher = mayPrompt ? new OutlookPromptWatcher() : null;
-        _ = HintIfOpeningIsSlow(_export.Token);
+        NoteActivity();
+        _waiting = false;
+        _waitTimer.Start();
 
         try
         {
@@ -163,6 +231,7 @@ public partial class MainWindow : Window, IExportObserver
         finally
         {
             _opening = false;
+            _waitTimer.Stop();
             StopWatchingForPrompt();
             _export.Dispose();
             _export = null;
@@ -178,10 +247,22 @@ public partial class MainWindow : Window, IExportObserver
         _closeWhenDone = false;
     }
 
-    private async Task HintIfOpeningIsSlow(CancellationToken cancellationToken)
+    // Runs on the export thread too.
+    private void NoteActivity() => Volatile.Write(ref _lastActivity, Stopwatch.GetTimestamp());
+
+    private void HintIfOutlookIsSlow()
     {
-        await Task.Delay(TimeSpan.FromSeconds(10), CancellationToken.None);
-        if (_opening && _export?.Token == cancellationToken && !cancellationToken.IsCancellationRequested)
+        if (_waiting || _export is null || Stopwatch.GetElapsedTime(Volatile.Read(ref _lastActivity)) < SlowOutlook)
+        {
+            return;
+        }
+
+        _waiting = true;
+        if (_export.IsCancellationRequested)
+        {
+            ShowStatus("Cancelling…", CloseDialogs);
+        }
+        else
         {
             ShowStatus("Still waiting for Outlook…", "Check whether Outlook has a dialog or password window open.");
         }
@@ -210,18 +291,26 @@ public partial class MainWindow : Window, IExportObserver
         return completion.Task;
     }
 
-    void IExportObserver.StoreOpened() => Dispatcher.BeginInvoke(() =>
+    void IExportObserver.StoreOpened()
     {
-        _opening = false;
-        StopWatchingForPrompt();
-        if (_export is { IsCancellationRequested: false })
+        NoteActivity();
+        Dispatcher.BeginInvoke(() =>
         {
-            ShowStatus("Counting items…", "");
-        }
-    });
+            _opening = false;
+            StopWatchingForPrompt();
+            if (_export is { IsCancellationRequested: false })
+            {
+                _waiting = false;
+                ShowStatus("Counting items…", "");
+            }
+        });
+    }
+
+    void IExportObserver.Working() => NoteActivity();
 
     void IExportObserver.Progress(ExportProgress progress)
     {
+        NoteActivity();
         _exported = progress.Exported;
         if (_sinceProgress.IsRunning && _sinceProgress.Elapsed < ProgressInterval)
         {
@@ -248,6 +337,7 @@ public partial class MainWindow : Window, IExportObserver
 
     private void ShowProgress(ExportProgress progress)
     {
+        _waiting = false;
         var fraction = progress.Total == 0 ? 0 : (double)progress.Processed / progress.Total;
         Progress.IsIndeterminate = false;
         Progress.Value = fraction;
@@ -260,7 +350,10 @@ public partial class MainWindow : Window, IExportObserver
     void IExportObserver.StoreNotClosed(string message)
     {
         _storeNotClosed = true;
-        ((IExportObserver)this).Error(message);
+        lock (_errors)
+        {
+            _errors.Insert(0, message); // Shown first, so a long list cannot hide it.
+        }
     }
 
     private void SetExporting(bool exporting)
@@ -271,13 +364,18 @@ public partial class MainWindow : Window, IExportObserver
         ExportButton.Visibility = exporting ? Visibility.Collapsed : Visibility.Visible;
         CancelButton.Visibility = exporting ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = exporting;
+        _buttonsSwapped = Stopwatch.GetTimestamp();
+        SelectionChanged();
         Progress.Visibility = exporting ? Visibility.Visible : Visibility.Collapsed;
         StatusPanel.Visibility = Visibility.Visible;
         OpenFolder.Visibility = !exporting && _exported > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         lock (_errors)
         {
-            ErrorList.Text = string.Join(Environment.NewLine, _errors);
+            // Laying out thousands of lines would freeze the window.
+            var hidden = _errors.Count - MaxErrorsShown;
+            ErrorList.Text = string.Join(Environment.NewLine, _errors.Take(MaxErrorsShown)) +
+                (hidden > 0 ? $"{Environment.NewLine}…and {hidden:N0} more. To list them all, run PSTExporterApp.exe with --include all." : "");
         }
 
         ErrorList.Visibility = !exporting && ErrorList.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -321,20 +419,28 @@ public partial class MainWindow : Window, IExportObserver
 
     private static string Count(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
 
-    private void OnCancel(object sender, RoutedEventArgs e) => RequestCancel();
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        if (!ButtonsJustSwapped)
+        {
+            RequestCancel();
+        }
+    }
 
     private void RequestCancel()
     {
         _export?.Cancel();
         CancelButton.IsEnabled = false;
-        ShowStatus("Cancelling…", _opening ? "Close any open Outlook dialog or password window." : "");
+        ShowStatus("Cancelling…", _opening || _waiting ? CloseDialogs : "");
     }
 
     private void OnOpenFolder(object sender, RoutedEventArgs e)
     {
+        // Without the backslash, Windows would run a program of the same name beside the folder, such as archive.exe.
+        var folder = Path.EndsInDirectorySeparator(_exportedTo) ? _exportedTo : _exportedTo + Path.DirectorySeparatorChar;
         try
         {
-            Process.Start(new ProcessStartInfo(OutputBox.Text) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
         }
         catch (Win32Exception ex)
         {
@@ -358,4 +464,7 @@ public partial class MainWindow : Window, IExportObserver
         _promptWatcher?.Dispose();
         _promptWatcher = null;
     }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
 }

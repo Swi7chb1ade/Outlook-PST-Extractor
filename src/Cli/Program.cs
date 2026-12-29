@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using PstExtractor.Core;
 
@@ -8,6 +9,7 @@ internal static class Program
 {
     private const int ExitFailed = 1;
     private const int ExitPartial = 2;
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(4);
 
     [STAThread]
     private static int Main(string[] args)
@@ -88,10 +90,26 @@ internal static class Program
             cancellation.Cancel();
         };
 
+        // Closing the console window stops it cleanly too, if Outlook answers in the few seconds Windows allows.
+        var stopped = new ManualResetEventSlim();
+        using var closing = PosixSignalRegistration.Create(PosixSignal.SIGHUP, _ =>
+        {
+            cancellation.Cancel();
+            stopped.Wait(CloseTimeout);
+        });
+
         ExportResult result;
         try
         {
-            result = PstExporter.Export(pstPath, outputPath, kinds, observer, cancellation.Token);
+            try
+            {
+                result = PstExporter.Export(pstPath, outputPath, kinds, observer, cancellation.Token);
+            }
+            finally
+            {
+                stopped.Set();
+            }
+
             observer.EndProgress();
         }
         catch (Exception ex)
@@ -142,6 +160,13 @@ internal static class Program
         {
             if (!string.Equals(args[i], "--include", StringComparison.OrdinalIgnoreCase))
             {
+                // Word processors turn a double hyphen into a long dash.
+                if (args[i].StartsWith('-') || args[i].StartsWith('\u2013') || args[i].StartsWith('\u2014'))
+                {
+                    Console.Error.WriteLine($@"Unknown option: {args[i]}. For a folder with that name, use .\{args[i]}");
+                    return false;
+                }
+
                 paths.Add(args[i]);
                 continue;
             }
@@ -227,35 +252,48 @@ internal static class Program
     private sealed class ConsoleObserver : IExportObserver, IDisposable
     {
         private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(100);
-        private static readonly TimeSpan SlowOpening = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan SlowOutlook = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan WaitCheckInterval = TimeSpan.FromSeconds(1);
 
         // Keep scripts and log files free of the updating progress line.
         private readonly bool _showProgress = !Console.IsOutputRedirected;
         private readonly Lock _lock = new();
-        private readonly Timer _slowOpeningTimer;
+        private readonly Timer _waitTimer;
+        private long _lastActivity = Stopwatch.GetTimestamp();
         private long _lastProgress;
         private int _lineLength;
-        private bool _opened;
+        private bool _waiting;
+        private bool _finished;
         private bool _cancelling;
 
-        public ConsoleObserver() => _slowOpeningTimer = new Timer(_ =>
+        public ConsoleObserver() => _waitTimer = new Timer(_ =>
         {
             lock (_lock)
             {
-                if (!_opened && !_cancelling)
+                if (!_waiting && !_finished && !_cancelling && Stopwatch.GetElapsedTime(_lastActivity) >= SlowOutlook)
                 {
+                    _waiting = true;
+                    EndLine();
                     Console.Error.WriteLine("Still waiting for Outlook. Check whether it has a dialog or password window open.");
                 }
             }
-        }, null, SlowOpening, Timeout.InfiniteTimeSpan);
+        }, null, WaitCheckInterval, WaitCheckInterval);
 
-        public void Dispose() => _slowOpeningTimer.Dispose();
+        public void Dispose() => _waitTimer.Dispose();
 
         public void StoreOpened()
         {
             lock (_lock)
             {
-                _opened = true;
+                NoteActivity();
+            }
+        }
+
+        public void Working()
+        {
+            lock (_lock)
+            {
+                NoteActivity();
             }
         }
 
@@ -263,6 +301,7 @@ internal static class Program
         {
             lock (_lock)
             {
+                NoteActivity();
                 var finished = progress.Processed == progress.Total;
                 if (!_showProgress || _cancelling || (!finished && Stopwatch.GetElapsedTime(_lastProgress) < ProgressInterval))
                 {
@@ -285,7 +324,7 @@ internal static class Program
         {
             lock (_lock)
             {
-                EndProgress();
+                EndLine();
                 Console.Error.WriteLine(message);
             }
         }
@@ -305,12 +344,23 @@ internal static class Program
         {
             lock (_lock)
             {
-                _opened = true;
-                if (_lineLength > 0)
-                {
-                    Console.WriteLine();
-                    _lineLength = 0;
-                }
+                _finished = true;
+                EndLine();
+            }
+        }
+
+        private void NoteActivity()
+        {
+            _lastActivity = Stopwatch.GetTimestamp();
+            _waiting = false;
+        }
+
+        private void EndLine()
+        {
+            if (_lineLength > 0)
+            {
+                Console.WriteLine();
+                _lineLength = 0;
             }
         }
     }

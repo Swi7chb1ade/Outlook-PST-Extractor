@@ -15,80 +15,82 @@
     <Window.TaskbarItemInfo>
         <TaskbarItemInfo x:Name="Taskbar" />
     </Window.TaskbarItemInfo>
-    <StackPanel Margin="28,20,28,28">
-        <DockPanel>
-            <Button DockPanel.Dock="Right" Content="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                    Width="36" Height="36" Margin="0,0,-10,0" Padding="0" Background="Transparent" BorderThickness="0"
-                    ToolTip="About" AutomationProperties.Name="About" Click="OnAbout" />
-            <TextBlock Text="Export from a PST" FontSize="24" FontWeight="SemiBold" />
-        </DockPanel>
-        <TextBlock Text="Each item is saved as its own file, in the same folders."
-                   Margin="0,4,0,24" Opacity="0.7" />
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="28,20,28,28">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                        Width="36" Height="36" Margin="0,0,-10,0" Padding="0" Background="Transparent" BorderThickness="0"
+                        ToolTip="About" AutomationProperties.Name="About" Click="OnAbout" />
+                <TextBlock Text="Export from a PST" FontSize="24" FontWeight="SemiBold" />
+            </DockPanel>
+            <TextBlock Text="Each item is saved as its own file, in the same folders."
+                       Margin="0,4,0,24" Opacity="0.7" />
 
-        <StackPanel x:Name="Inputs">
-            <Label Content="_PST file" Target="{Binding ElementName=PstBrowse}" Padding="0" Margin="0,0,0,6" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="PstBox" IsReadOnly="True" AutomationProperties.Name="PST file" />
-                <TextBlock x:Name="PstHint" Text="Choose a file or drop one here" Margin="12,0" Opacity="0.6"
-                           VerticalAlignment="Center" IsHitTestVisible="False" />
-                <Button x:Name="PstBrowse" Grid.Column="1" Content="Browse" Margin="8,0,0,0" MinWidth="88"
-                        AutomationProperties.Name="Browse for PST file" Click="OnBrowsePst" />
-            </Grid>
+            <StackPanel x:Name="Inputs">
+                <Label Content="_PST file" Target="{Binding ElementName=PstBrowse}" Padding="0" Margin="0,0,0,6" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="PstBox" IsReadOnly="True" AutomationProperties.Name="PST file" />
+                    <TextBlock x:Name="PstHint" Text="Choose a file or drop one here" Margin="12,0" Opacity="0.6"
+                               VerticalAlignment="Center" IsHitTestVisible="False" />
+                    <Button x:Name="PstBrowse" Grid.Column="1" Content="Browse" Margin="8,0,0,0" MinWidth="88"
+                            AutomationProperties.Name="Browse for PST file" Click="OnBrowsePst" />
+                </Grid>
 
-            <Border x:Name="PasswordNotice" Visibility="Collapsed" Margin="0,10,0,0" Padding="12,10"
-                    CornerRadius="6" BorderThickness="1"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
-                <DockPanel>
-                    <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                               Margin="0,2,12,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                    <TextBlock x:Name="PasswordText" TextWrapping="Wrap" />
-                </DockPanel>
-            </Border>
+                <Border x:Name="PasswordNotice" Visibility="Collapsed" Margin="0,10,0,0" Padding="12,10"
+                        CornerRadius="6" BorderThickness="1"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                    <DockPanel>
+                        <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                                   Margin="0,2,12,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="PasswordText" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
 
-            <Label Content="_Output folder" Target="{Binding ElementName=OutputBrowse}" Padding="0" Margin="0,18,0,6" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="OutputBox" IsReadOnly="True" AutomationProperties.Name="Output folder" />
-                <TextBlock x:Name="OutputHint" Text="Choose where to save the files" Margin="12,0" Opacity="0.6"
-                           VerticalAlignment="Center" IsHitTestVisible="False" />
-                <Button x:Name="OutputBrowse" Grid.Column="1" Content="Browse" Margin="8,0,0,0" MinWidth="88"
-                        AutomationProperties.Name="Browse for output folder" Click="OnBrowseOutput" />
-            </Grid>
+                <Label Content="_Output folder" Target="{Binding ElementName=OutputBrowse}" Padding="0" Margin="0,18,0,6" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="OutputBox" IsReadOnly="True" AutomationProperties.Name="Output folder" />
+                    <TextBlock x:Name="OutputHint" Text="Choose where to save the files" Margin="12,0" Opacity="0.6"
+                               VerticalAlignment="Center" IsHitTestVisible="False" />
+                    <Button x:Name="OutputBrowse" Grid.Column="1" Content="Browse" Margin="8,0,0,0" MinWidth="88"
+                            AutomationProperties.Name="Browse for output folder" Click="OnBrowseOutput" />
+                </Grid>
 
-            <TextBlock Text="What to export" Margin="0,18,0,2" />
-            <WrapPanel>
-                <CheckBox x:Name="EmailsBox" Content="_Emails" IsChecked="True" Margin="0,0,24,0"
-                          ToolTip="Saved as .msg" AutomationProperties.Name="Export emails" Checked="OnKindsChanged" Unchecked="OnKindsChanged" />
-                <CheckBox x:Name="ContactsBox" Content="_Contacts" IsChecked="True" Margin="0,0,24,0"
-                          ToolTip="Saved as .vcf" AutomationProperties.Name="Export contacts" Checked="OnKindsChanged" Unchecked="OnKindsChanged" />
-                <CheckBox x:Name="CalendarBox" Content="Calendar and _invites" IsChecked="True"
-                          ToolTip="Calendar items are saved as .ics, and invites as .msg" AutomationProperties.Name="Export calendar and invites"
-                          Checked="OnKindsChanged" Unchecked="OnKindsChanged" />
-            </WrapPanel>
+                <TextBlock Text="What to export" Margin="0,18,0,2" />
+                <WrapPanel>
+                    <CheckBox x:Name="EmailsBox" Content="_Emails" IsChecked="True" Margin="0,0,24,0"
+                              ToolTip="Saved as .msg" AutomationProperties.Name="Export emails" Checked="OnKindsChanged" Unchecked="OnKindsChanged" />
+                    <CheckBox x:Name="ContactsBox" Content="_Contacts" IsChecked="True" Margin="0,0,24,0"
+                              ToolTip="Saved as .vcf" AutomationProperties.Name="Export contacts" Checked="OnKindsChanged" Unchecked="OnKindsChanged" />
+                    <CheckBox x:Name="CalendarBox" Content="Calendar and _invites" IsChecked="True"
+                              ToolTip="Calendar items are saved as .ics, and invites as .msg" AutomationProperties.Name="Export calendar and invites"
+                              Checked="OnKindsChanged" Unchecked="OnKindsChanged" />
+                </WrapPanel>
+            </StackPanel>
+
+            <Button x:Name="ExportButton" Content="Export" Margin="0,28,0,0" Height="38" HorizontalAlignment="Stretch"
+                    IsEnabled="False" IsDefault="True" Style="{DynamicResource AccentButtonStyle}" Click="OnExport" />
+            <Button x:Name="CancelButton" Content="Cancel" Margin="0,28,0,0" Height="38" HorizontalAlignment="Stretch"
+                    Visibility="Collapsed" IsCancel="True" Click="OnCancel" />
+
+            <StackPanel x:Name="StatusPanel" Visibility="Collapsed" Margin="0,18,0,0">
+                <ProgressBar x:Name="Progress" IsIndeterminate="True" Maximum="1" Margin="0,0,0,12" AutomationProperties.Name="Export progress" />
+                <TextBlock x:Name="StatusTitle" FontWeight="SemiBold" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="StatusDetail" Margin="0,2,0,0" Opacity="0.7" TextWrapping="Wrap" />
+                <TextBox x:Name="ErrorList" Visibility="Collapsed" Margin="0,12,0,0" MaxHeight="120" IsReadOnly="True"
+                         TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Export errors" />
+                <Button x:Name="OpenFolder" Content="Open folder" Visibility="Collapsed" Margin="0,14,0,0"
+                        HorizontalAlignment="Left" Click="OnOpenFolder" />
+            </StackPanel>
         </StackPanel>
-
-        <Button x:Name="ExportButton" Content="Export" Margin="0,28,0,0" Height="38" HorizontalAlignment="Stretch"
-                IsEnabled="False" IsDefault="True" Style="{DynamicResource AccentButtonStyle}" Click="OnExport" />
-        <Button x:Name="CancelButton" Content="Cancel" Margin="0,28,0,0" Height="38" HorizontalAlignment="Stretch"
-                Visibility="Collapsed" IsCancel="True" Click="OnCancel" />
-
-        <StackPanel x:Name="StatusPanel" Visibility="Collapsed" Margin="0,18,0,0">
-            <ProgressBar x:Name="Progress" IsIndeterminate="True" Maximum="1" Margin="0,0,0,12" AutomationProperties.Name="Export progress" />
-            <TextBlock x:Name="StatusTitle" FontWeight="SemiBold" TextWrapping="Wrap"
-                       AutomationProperties.LiveSetting="Polite" />
-            <TextBlock x:Name="StatusDetail" Margin="0,2,0,0" Opacity="0.7" TextWrapping="Wrap" />
-            <TextBox x:Name="ErrorList" Visibility="Collapsed" Margin="0,12,0,0" MaxHeight="120" IsReadOnly="True"
-                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Export errors" />
-            <Button x:Name="OpenFolder" Content="Open folder" Visibility="Collapsed" Margin="0,14,0,0"
-                    HorizontalAlignment="Left" Click="OnOpenFolder" />
-        </StackPanel>
-    </StackPanel>
+    </ScrollViewer>
 </Window>

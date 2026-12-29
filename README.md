@@ -96,7 +96,7 @@ Only emails are exported unless you add `--include`:
 
 `--include all` does the same.
 
-Press Ctrl+C to cancel. If PowerShell is piping or saving the output, it ends the program at once, so the PST may stay open in Outlook and you can close it there yourself.
+Press Ctrl+C to cancel. If PowerShell is piping or saving the output, it ends the program at once, so the PST may stay open in Outlook and you can close it there yourself. The same can happen if you close the console window while Outlook is busy.
 
 <details>
 <summary><b>Exit codes for scripts</b></summary>
@@ -151,8 +151,9 @@ C:\Exports\archive
 
 - **Very deep folders.** These emails are exported, but some apps can't open files whose full path is longer than 259 characters. A short output folder such as `C:\Exports` helps.
 - **Leave the PST alone while it exports.** Moving or deleting its emails in Outlook during an export can cause others to be missed. The app warns you if a folder changed.
+- **Accented and non-Latin names in contacts.** Outlook chooses the text encoding of `.vcf` files, and some apps may show these names wrongly when you import them.
 - **Running it again makes a second copy.** Existing exports aren't overwritten; a new numbered folder is created beside them.
-- **Large PSTs take time.** Speed depends on Outlook.
+- **Large PSTs take time.** Speed depends on Outlook. The app stops the PC going to sleep by itself during an export, but a laptop can still sleep on battery or with its lid closed, which pauses the export until it wakes.
 
 ---
 

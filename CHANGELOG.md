@@ -2,6 +2,29 @@
 
 Each release on GitHub uses the matching section below as its release notes.
 
+## [1.5.2] - 2026-12-29
+
+### Fixed
+
+- You are now warned if folders or emails added or moved in the PST during the export may have been missed. Before, a whole folder could be left out without a warning.
+- **Security:** "Open folder" always opens the folder. Before, if a program or script beside the folder had the same name, such as `archive.exe` beside `archive`, Windows ran that instead.
+- Double-clicking Export no longer cancels the export straight away, and clicking Cancel as an export ends no longer starts another.
+- **Security:** a PST folder whose name ends in a Windows ID can no longer make File Explorer show something else, such as the Recycle Bin, instead of the exported files.
+- When contacts or calendar items share a name, the extra `.msg` copy now always has the same number as its `.vcf` or `.ics` file.
+- Files with very long paths now get the output folder's permissions, so other people can open them in a shared folder.
+- Changing what to export or where no longer clears the last result and its list of errors.
+- The window no longer grows past the bottom of a small screen, and no longer freezes when there are thousands of errors. It lists the first 500.
+- Progress no longer jumps to 100% early when a folder can't be read.
+- Assistive software that presses Export twice no longer crashes the app.
+- If Outlook reports an error while opening the PST but opens it anyway, the PST is now closed or you are told.
+- Command line: a mistyped option, such as `--inlcude`, is now an error. Before, it could be used as the output folder.
+- Command line: closing the console window now closes the PST in Outlook first, if Outlook answers in time.
+
+### Changed
+
+- If Outlook stops responding during an export, you now get a hint after 10 seconds to check it for an open dialog.
+- The PC no longer goes to sleep by itself during an export, unless it is running on battery.
+
 ## [1.5.1] - 2026-12-28
 
 ### Fixed
@@ -112,6 +135,7 @@ Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 - Initial release.
 
+[1.5.2]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/Swi7chb1ade/OutlookPSTExtractor/compare/v1.4.0...v1.4.1
